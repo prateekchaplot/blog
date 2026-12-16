@@ -1,29 +1,16 @@
 :root {
-  color-scheme: light dark;
   --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --measure: 68ch;
   --space-2: 0.5rem;
   --space-4: 1rem;
   --space-6: 1.5rem;
   --space-8: 2rem;
+  --space-16: 4rem;
   --color-bg: #fdfdfc;
   --color-text: #1a1a18;
   --color-muted: #5c5a55;
   --color-border: #e5e3dd;
   --color-accent: #9a4f22;
-  --color-focus: #9a4f22;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-bg: #161614;
-    --color-text: #ecebe6;
-    --color-muted: #a8a59d;
-    --color-border: #33322e;
-    --color-accent: #e0a273;
-    --color-focus: #e0a273;
-  }
 }
 
 *,
@@ -42,7 +29,7 @@ html {
 
 body {
   margin: 0 auto;
-  max-width: calc(var(--measure) + 4rem);
+  max-width: calc(var(--measure) + var(--space-16));
   min-height: 100vh;
   padding: 0 var(--space-6);
   display: flex;
@@ -61,7 +48,7 @@ a:hover {
 }
 
 :focus-visible {
-  outline: 2px solid var(--color-focus);
+  outline: 2px solid var(--color-accent);
   outline-offset: 3px;
 }
 
@@ -101,15 +88,4 @@ main {
   border-top: 1px solid var(--color-border);
   color: var(--color-muted);
   font-size: 0.9rem;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
 }

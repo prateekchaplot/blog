@@ -4,10 +4,14 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Dev server serves the home page under the configured base path; production build emits it; preview serves the built site.
-- [ ] Site origin, base path, and identity live in one central configuration and are exposed through a single URL helper; templates contain no hard-coded origin or base path.
-- [ ] Shared base layout renders a valid semantic document with site identity, header, main landmark, footer GitHub link, and base-prefixed asset references.
-- [ ] The test entry point runs a production build and asserts the emitted home output exists under the base path with base-prefixed links and assets.
-- [ ] Node LTS is pinned consistently for local and CI use, the lockfile is committed, and dependencies/build output are ignored.
+- [x] Dev server serves the home page under the configured base path; production build emits it; preview serves the built site.
+- [x] Site origin, base path, and identity live in one central configuration and are exposed through a single URL helper; templates contain no hard-coded origin or base path.
+- [x] Shared base layout renders a valid semantic document with site identity, header, main landmark, footer GitHub link, and base-prefixed asset references.
+- [x] The test entry point runs a production build and asserts the emitted home output exists under the base path with base-prefixed links and assets.
+- [x] Node LTS is pinned consistently for local and CI use, the lockfile is committed, and dependencies/build output are ignored.
+
+## Comments
+
+- Implemented in `b11dbdf` with review fixes on top: Astro site shell under `/blog`, centralized config and single URL helper, semantic base layout with base-prefixed stylesheet, and build-output tests. Verified with `npm test`, `npm run check`, and dev/preview requests to `/blog/`.

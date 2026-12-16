@@ -30,12 +30,14 @@ export function url(path = '', options: UrlOptions = {}): string {
   const base =
     site.basePath === '/' ? '' : site.basePath.replace(/\/+$/, '');
   const normalized = path.startsWith('/') ? path : `/${path}`;
-  const relative =
+  const withoutBase =
     base && (normalized === base || normalized.startsWith(`${base}/`))
       ? normalized.slice(base.length)
       : normalized;
   const pathname =
-    relative === '' || relative === '/' ? `${base}/` : `${base}${relative}`;
+    withoutBase === '' || withoutBase === '/'
+      ? `${base}/`
+      : `${base}${withoutBase}`;
 
   return options.absolute
     ? new URL(pathname, site.origin).href
