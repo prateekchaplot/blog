@@ -4,8 +4,14 @@ import { url } from '../config';
 export type Post = CollectionEntry<'posts'>;
 
 /** True for a Published Post: a Post not flagged as a Draft. */
-export function isPublished(post: Post): boolean {
+function isPublished(post: Post): boolean {
   return !post.data.draft;
+}
+
+/** Orders Slugs by code unit, independent of the runtime's locale. */
+function compareSlugs(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? -1 : 1;
 }
 
 /** Returns every Post, newest first, with a deterministic slug tie-breaker. */
@@ -14,7 +20,7 @@ async function getPostsNewestFirst(): Promise<Post[]> {
   return posts.sort(
     (a, b) =>
       b.data.pubDate.valueOf() - a.data.pubDate.valueOf() ||
-      a.id.localeCompare(b.id),
+      compareSlugs(a.id, b.id),
   );
 }
 
