@@ -19,6 +19,7 @@ const aboutPage = await getAboutPage();
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
     <link rel="canonical" href={canonical} />
@@ -31,7 +32,7 @@ const aboutPage = await getAboutPage();
         <a href={pagePath(aboutPage.id)}>About</a>
       </nav>
     </header>
-    <main id="main">
+    <main id="main" tabindex="-1">
       <slot />
     </main>
     <footer class="site-footer">

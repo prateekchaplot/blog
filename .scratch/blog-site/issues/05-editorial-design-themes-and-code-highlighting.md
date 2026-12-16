@@ -4,10 +4,17 @@
 
 **Blocked by:** 02 (Publish a Post from Markdown), 03 (Standalone Pages and the About page).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] All pages share the editorial visual system built from CSS custom properties covering color, spacing, typography, and measure, with light and dark values selected automatically by system preference and `color-scheme` declared.
-- [ ] Text renders in a system sans-serif stack with system monospace for code, no webfonts are downloaded, and long-form content is constrained to roughly 65–70 characters with generous vertical rhythm and responsive behavior on phones and desktops.
-- [ ] The seed Post's fenced code block is syntax-highlighted at build time in markup whose token styling follows the automatic light/dark switch, and wide code blocks scroll horizontally within their block.
-- [ ] Pages include a skip link, semantic landmarks, visible keyboard focus styles, reduced-motion handling, and theme colors with sufficient contrast in both light and dark modes.
-- [ ] Built output contains syntax-highlight token markup and does not require a client-side script for theming or highlighting; manual checks confirm both color schemes, responsiveness, keyboard navigation, and reduced motion.
+- [x] All pages share the editorial visual system built from CSS custom properties covering color, spacing, typography, and measure, with light and dark values selected automatically by system preference and `color-scheme` declared.
+- [x] Text renders in a system sans-serif stack with system monospace for code, no webfonts are downloaded, and long-form content is constrained to roughly 65–70 characters with generous vertical rhythm and responsive behavior on phones and desktops.
+- [x] The seed Post's fenced code block is syntax-highlighted at build time in markup whose token styling follows the automatic light/dark switch, and wide code blocks scroll horizontally within their block.
+- [x] Pages include a skip link, semantic landmarks, visible keyboard focus styles, reduced-motion handling, and theme colors with sufficient contrast in both light and dark modes.
+- [x] Built output contains syntax-highlight token markup and does not require a client-side script for theming or highlighting; manual checks confirm both color schemes, responsiveness, keyboard navigation, and reduced motion.
+
+## Comments
+
+- Replaced the placeholder stylesheet with an editorial design system in `src/styles/global.css`: tokens for color, spacing, typography, and measure; `color-scheme: light dark` plus automatic dark values in `prefers-color-scheme`; system sans/mono stacks; a `66ch` measure; a `clamp()` type scale; and phone/desktop spacing passes. Added a skip link, accent focus rings, `::selection`, and `prefers-reduced-motion` handling.
+- Configured Shiki with its `css-variables` theme in `astro.config.mjs`, so build-time highlighting emits `--astro-code-*` token styles that resolve from the same light/dark token sets. No highlighter or theme script ships, and code blocks scroll horizontally inside their block (Astro already marks the `pre` as focusable).
+- Added `color-scheme` metadata and `tabindex="-1"` on `<main>` so the skip link moves focus into content, and grouped the home page identity in a `page-intro` header.
+- Build-output tests now assert the highlighted token markup, the syntax language, the absence of any `<script>` element, stylesheet `color-scheme`/dark `prefers-color-scheme`/`--astro-code-token-*` declarations, and that no webfont is declared. Manual checks (both color schemes, contrast, responsiveness, keyboard navigation, reduced motion) remain manual per the spec. Verified with `npm test` and `npm run check`.

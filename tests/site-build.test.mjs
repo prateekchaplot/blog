@@ -79,6 +79,21 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const POSTS_DIR = fileURLToPath(new URL('../src/content/posts', import.meta.url));
 const PAGES_DIR = fileURLToPath(new URL('../src/content/pages', import.meta.url));
 
+// Returns the emitted stylesheet path for a page, relative to dist/.
+const stylesheetPath = (html) => {
+  const link = attrs(html, 'link').find(
+    (tag) => attrValue(tag, 'rel') === 'stylesheet',
+  );
+  assert.ok(link, 'expected a linked stylesheet');
+
+  const href = attrValue(link, 'href');
+  assert.ok(
+    href?.startsWith(`${BASE_PATH}/`),
+    `expected the stylesheet ${href} to be base-prefixed`,
+  );
+  return href.slice(BASE_PATH.length + 1);
+};
+
 const escapeRegExp = (value) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -657,6 +672,76 @@ test('the header links to the About Page from the home page, Post pages, and Pag
       `expected the header on ${route} to link to the About Page at ${href}`,
     );
     assert.match(aboutLink[1], /About/i, `expected the link text on ${route}`);
+  }
+});
+
+test('a Post fenced code block is highlighted at build time with theme-adaptive token markup', () => {
+  const posts = readPublishedPosts().filter((post) => /^```\S+/m.test(post.body));
+  assert.ok(
+    posts.length > 0,
+    'expected a Published Post with a fenced code block',
+  );
+
+  for (const post of posts) {
+    const route = `posts/${post.slug}/index.html`;
+    const html = readDist(route);
+    const [, language] = post.body.match(/^```(\S+)/m);
+
+    const pre = attrs(html, 'pre').find((tag) => /\bastro-code\b/.test(tag));
+    assert.ok(pre, `expected highlighted code markup on ${route}`);
+    assert.equal(
+      attrValue(pre, 'data-language'),
+      language,
+      `expected the build to highlight the fenced ${language} block on ${route}`,
+    );
+
+    const tokenStyles = [
+      ...html.matchAll(
+        /<span\b[^>]*style="[^"]*var\(--astro-code-token-[a-z-]+\)[^"]*"[^>]*>/gi,
+      ),
+    ];
+    assert.ok(
+      tokenStyles.length > 1,
+      `expected syntax-highlight token styles that follow the color scheme on ${route}`,
+    );
+  }
+});
+
+test('built pages need no client-side script for theming or highlighting', () => {
+  const routes = [
+    'index.html',
+    ...readPublishedPosts().map((post) => `posts/${post.slug}/index.html`),
+    ...readPages().map((page) => `${page.slug}/index.html`),
+  ];
+
+  const css = readDist(stylesheetPath(readDist(routes[0])));
+  assert.match(
+    css,
+    /color-scheme\s*:/,
+    'expected the stylesheet to declare color-scheme',
+  );
+  assert.match(
+    css,
+    /@media\s*\(prefers-color-scheme:\s*dark\)/,
+    'expected the stylesheet to switch themes from the system preference',
+  );
+  assert.match(
+    css,
+    /--astro-code-token-[a-z-]+\s*:/,
+    'expected code token colors to come from CSS variables',
+  );
+  assert.doesNotMatch(
+    css,
+    /@font-face/,
+    'expected the design to use system fonts, not downloaded webfonts',
+  );
+
+  for (const route of routes) {
+    assert.equal(
+      attrs(readDist(route), 'script').length,
+      0,
+      `expected ${route} to need no client-side script for theming or highlighting`,
+    );
   }
 });
 
