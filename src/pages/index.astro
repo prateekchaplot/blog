@@ -3,12 +3,12 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import { site } from '../config';
 import {
   formatPostDate,
-  getPublishedPosts,
+  getVisiblePosts,
   isoDate,
   postPath,
 } from '../lib/posts';
 
-const posts = await getPublishedPosts();
+const posts = await getVisiblePosts();
 ---
 
 <BaseLayout>

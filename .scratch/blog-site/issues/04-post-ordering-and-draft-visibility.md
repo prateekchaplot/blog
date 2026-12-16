@@ -4,10 +4,15 @@
 
 **Blocked by:** 02 (Publish a Post from Markdown).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Home page lists published Posts newest first by publication date, with a deterministic slug tie-breaker for equal dates.
-- [ ] A Post with `draft: true` is absent from the production build's home listing and has no emitted route in production.
-- [ ] The local dev server serves a Draft Post at its route and includes it in the local preview.
-- [ ] A Post without the `draft` field is treated as published.
-- [ ] Tests at the public-output seam verify ordering, tie-breaking, production Draft exclusion, and dev Draft visibility using temporary fixtures that are cleaned up even on failure.
+- [x] Home page lists published Posts newest first by publication date, with a deterministic slug tie-breaker for equal dates.
+- [x] A Post with `draft: true` is absent from the production build's home listing and has no emitted route in production.
+- [x] The local dev server serves a Draft Post at its route and includes it in the local preview.
+- [x] A Post without the `draft` field is treated as published.
+- [x] Tests at the public-output seam verify ordering, tie-breaking, production Draft exclusion, and dev Draft visibility using temporary fixtures that are cleaned up even on failure.
+
+## Comments
+
+- Added an optional `draft` boolean to the Post schema (default false) and split Post visibility in `src/lib/posts.ts`: `getPublishedPosts()` now filters Drafts, while `getVisiblePosts()` also includes them under the dev server. The home page and Post route use the environment-aware helper, so production emits no Draft route or listing entry while `astro dev` previews Drafts.
+- Build-output tests now cover newest-first ordering with a slug tie-breaker, future dates staying published, production Draft exclusion, implicit publication without a `draft` field, and dev-server Draft visibility. Temporary fixtures are batched and cleaned up in `finally`, and the dev-server test kills the spawned process tree. Verified with `npm test` and `npm run check`.

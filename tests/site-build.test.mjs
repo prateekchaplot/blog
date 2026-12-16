@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import {
   existsSync,
   readdirSync,
@@ -9,6 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -121,6 +123,11 @@ const readContent = (directory) =>
 const readPosts = () => readContent(POSTS_DIR);
 const readPages = () => readContent(PAGES_DIR);
 
+// A Post without a `draft` field is a Published Post; only `draft: true`
+// marks a Draft.
+const isDraft = (post) => post.data.draft === 'true';
+const readPublishedPosts = () => readPosts().filter((post) => !isDraft(post));
+
 const toDate = (value) =>
   new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value);
 
@@ -133,6 +140,20 @@ const formatDate = (date) =>
     day: 'numeric',
     timeZone: 'UTC',
   }).format(date);
+
+const newestFirst = (posts) =>
+  [...posts].sort((a, b) => {
+    const difference =
+      toDate(b.data.pubDate).valueOf() - toDate(a.data.pubDate).valueOf();
+    return difference || a.slug.localeCompare(b.slug);
+  });
+
+const homeListingEntries = (html) => {
+  const main = tagHtml(html, 'main');
+  return [...main.matchAll(/<article\b[^>]*>[\s\S]*?<\/article>/gi)].map(
+    (match) => match[0],
+  );
+};
 
 const stripFencedCode = (markdown) =>
   markdown.replace(/^```[\s\S]*?^```/gm, '');
@@ -157,10 +178,10 @@ const runBuild = () => {
   };
 };
 
-const withFixtureAt = (path, file, lines, callback) => {
+const withFixtureAt = async (path, file, lines, callback) => {
   try {
     writeFileSync(path, [...lines, ''].join('\n'));
-    return callback({ file, slug: toSlug(file) });
+    return await callback({ file, slug: toSlug(file) });
   } finally {
     rmSync(path, { force: true });
     assert.equal(
@@ -179,6 +200,30 @@ const withFixture = (directory, name, lines, callback) => {
 const withPostFixture = (name, lines, callback) =>
   withFixture(POSTS_DIR, name, lines, callback);
 
+// Creates several Post fixtures at once, then cleans them all up even when the
+// callback throws. Fixtures are passed to the callback in the order given.
+const withPostFixtures = async (specs, callback) => {
+  const fixtures = specs.map(({ name, lines }) => {
+    const file = `tmp-${process.pid}-${Date.now()}-${name}.md`;
+    const path = join(POSTS_DIR, file);
+    writeFileSync(path, [...lines, ''].join('\n'));
+    return { file, path, slug: toSlug(file) };
+  });
+
+  try {
+    return await callback(fixtures);
+  } finally {
+    for (const { file, path } of fixtures) {
+      rmSync(path, { force: true });
+      assert.equal(
+        existsSync(path),
+        false,
+        `expected temporary fixture ${file} to be cleaned up`,
+      );
+    }
+  }
+};
+
 const withPageFixture = (name, lines, callback) =>
   withFixture(PAGES_DIR, name, lines, callback);
 
@@ -190,6 +235,92 @@ const withExactPageFixture = (file, lines, callback) => {
     `refusing to overwrite existing Page fixture ${file}`,
   );
   return withFixtureAt(path, file, lines, callback);
+};
+
+const sleep = (milliseconds) =>
+  new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+const freePort = () =>
+  new Promise((resolve, reject) => {
+    const server = createServer();
+    server.unref();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+
+const startDevServer = (port) => {
+  const child = spawn(
+    process.execPath,
+    [
+      fileURLToPath(new URL('../node_modules/astro/bin/astro.mjs', import.meta.url)),
+      'dev',
+      '--host',
+      '127.0.0.1',
+      '--port',
+      String(port),
+    ],
+    {
+      cwd: ROOT,
+      env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+
+  child.output = '';
+  child.stdout.setEncoding('utf8');
+  child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (data) => {
+    child.output += data;
+  });
+  child.stderr.on('data', (data) => {
+    child.output += data;
+  });
+
+  return child;
+};
+
+const stopDevServer = async (child) => {
+  if (!child || child.exitCode !== null || child.signalCode !== null) return;
+
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+      stdio: 'ignore',
+    });
+  } else {
+    child.kill('SIGTERM');
+  }
+
+  await Promise.race([once(child, 'exit'), sleep(5_000)]);
+};
+
+const waitForDevServer = async (url, child) => {
+  const deadline = Date.now() + 60_000;
+  let lastError;
+
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(
+        `the dev server exited before it became ready:\n${child.output}`,
+      );
+    }
+
+    try {
+      const response = await fetch(url);
+      if (response.ok) return;
+      lastError = `HTTP ${response.status} from ${url}`;
+    } catch (error) {
+      lastError = error.message;
+    }
+
+    await sleep(200);
+  }
+
+  throw new Error(
+    `the dev server did not become ready at ${url} (${lastError}):\n${child.output}`,
+  );
 };
 
 const assertRenderedMarkdown = (html, markdown) => {
@@ -314,8 +445,8 @@ test('home page local references carry the base path and resolve', () => {
   );
 });
 
-test('every Post is emitted at its base-prefixed detail route with metadata and rendered Markdown', () => {
-  const posts = readPosts();
+test('every Published Post is emitted at its base-prefixed detail route with metadata and rendered Markdown', () => {
+  const posts = readPublishedPosts();
   assert.ok(posts.length > 0, 'expected at least one Post in src/content/posts');
 
   for (const post of posts) {
@@ -377,8 +508,8 @@ const markdownConstructs = (source) => {
   };
 };
 
-test('a Post demonstrates every standard Markdown construct', () => {
-  const posts = readPosts().map((post) => ({
+test('a Published Post demonstrates every standard Markdown construct', () => {
+  const posts = readPublishedPosts().map((post) => ({
     file: post.file,
     missing: Object.entries(markdownConstructs(post.body))
       .filter(([, present]) => !present)
@@ -393,23 +524,15 @@ test('a Post demonstrates every standard Markdown construct', () => {
   );
 });
 
-test('home page lists every Post newest first with title, formatted date, description, and base-prefixed link', () => {
-  const posts = readPosts().sort((a, b) => {
-    const difference =
-      toDate(b.data.pubDate).valueOf() - toDate(a.data.pubDate).valueOf();
-    return difference || a.slug.localeCompare(b.slug);
-  });
+test('home page lists every Published Post newest first with title, formatted date, description, and base-prefixed link', () => {
+  const posts = newestFirst(readPublishedPosts());
   assert.ok(posts.length > 0, 'expected at least one Post in src/content/posts');
 
-  const html = readDist('index.html');
-  const main = tagHtml(html, 'main');
-  const entries = [
-    ...main.matchAll(/<article\b[^>]*>[\s\S]*?<\/article>/gi),
-  ].map((match) => match[0]);
+  const entries = homeListingEntries(readDist('index.html'));
   assert.equal(
     entries.length,
     posts.length,
-    'expected one home listing entry per Post',
+    'expected one home listing entry per Published Post',
   );
 
   posts.forEach((post, index) => {
@@ -501,7 +624,7 @@ test('the header links to the About Page from the home page, Post pages, and Pag
 
   const routes = [
     'index.html',
-    ...readPosts().map((post) => `posts/${post.slug}/index.html`),
+    ...readPublishedPosts().map((post) => `posts/${post.slug}/index.html`),
     ...readPages().map((page) => `${page.slug}/index.html`),
   ];
 
@@ -524,8 +647,8 @@ test('the header links to the About Page from the home page, Post pages, and Pag
 
 // This test runs a production build with a temporary fixture, so it must stay
 // after the tests that inspect the repository's own build output.
-test('a Page without a description builds and is emitted', () => {
-  withPageFixture(
+test('a Page without a description builds and is emitted', async () => {
+  await withPageFixture(
     'no-description',
     [
       '---',
@@ -565,10 +688,10 @@ test('a Page without a description builds and is emitted', () => {
 
 // This test runs a production build with a temporary fixture, so it must stay
 // after the tests that inspect the repository's own build output.
-test('a Post slug comes from its filename, not front matter', () => {
+test('a Post slug comes from its filename, not front matter', async () => {
   const overrideSlug = `overridden-${process.pid}-${Date.now()}`;
 
-  withPostFixture(
+  await withPostFixture(
     'filename-slug',
     [
       '---',
@@ -600,11 +723,166 @@ test('a Post slug comes from its filename, not front matter', () => {
   );
 });
 
+// This test runs a production build with temporary fixtures, so it must stay
+// after the tests that inspect the repository's own build output.
+test('home page orders Posts newest first with a deterministic slug tie-breaker', async () => {
+  const tieDate = '2026-06-01';
+  const fixture = (title, pubDate) => [
+    '---',
+    `title: "${title}"`,
+    `description: "Ordering fixture: ${title}."`,
+    `pubDate: ${pubDate}`,
+    '---',
+    '',
+    'Body.',
+  ];
+
+  await withPostFixtures(
+    [
+      { name: 'ordering-tie-b', lines: fixture('Ordering tie B', tieDate) },
+      { name: 'ordering-tie-a', lines: fixture('Ordering tie A', tieDate) },
+      { name: 'ordering-older', lines: fixture('Ordering older', '2020-01-01') },
+      { name: 'ordering-future', lines: fixture('Ordering future', '2099-01-01') },
+    ],
+    async ([tieB, tieA, , future]) => {
+      const { status, output } = runBuild();
+      assert.equal(
+        status,
+        0,
+        `expected the production build to succeed for ordering fixtures:\n${output}`,
+      );
+
+      const expected = newestFirst(readPublishedPosts());
+      const entries = homeListingEntries(readDist('index.html'));
+      assert.equal(
+        entries.length,
+        expected.length,
+        'expected one home listing entry per Published Post',
+      );
+
+      const hrefs = entries.map((entry) => {
+        const link = attrs(entry, 'a')[0];
+        assert.ok(link, 'expected each listing entry to contain a link');
+        return attrValue(link, 'href');
+      });
+
+      expected.forEach((post, index) => {
+        const href = `${BASE_PATH}/posts/${post.slug}/`;
+        assert.equal(
+          hrefs[index],
+          href,
+          `expected listing entry ${index + 1} to be ${href}`,
+        );
+      });
+
+      const [tieFirst, tieSecond] = [tieA.slug, tieB.slug].sort((a, b) =>
+        a.localeCompare(b),
+      );
+      const firstIndex = hrefs.indexOf(`${BASE_PATH}/posts/${tieFirst}/`);
+      const secondIndex = hrefs.indexOf(`${BASE_PATH}/posts/${tieSecond}/`);
+      assert.ok(
+        firstIndex >= 0 && secondIndex >= 0,
+        'expected both Posts with the same pubDate to be listed',
+      );
+      assert.ok(
+        firstIndex < secondIndex,
+        'expected Posts with equal pubDate to be ordered by Slug',
+      );
+      assert.equal(
+        secondIndex,
+        firstIndex + 1,
+        'expected Posts with equal pubDate to be adjacent',
+      );
+      assert.equal(
+        hrefs.indexOf(`${BASE_PATH}/posts/${future.slug}/`),
+        0,
+        'expected a future-dated Post to be listed newest first, not hidden',
+      );
+    },
+  );
+});
+
+// This test runs a production build with temporary fixtures, so it must stay
+// after the tests that inspect the repository's own build output.
+test('a Draft Post has no production route or home listing while a Post without draft is published', async () => {
+  const stamp = `${process.pid}-${Date.now()}`;
+  const draftTitle = `Draft fixture ${stamp}`;
+  const publishedTitle = `Implicitly published fixture ${stamp}`;
+
+  await withPostFixtures(
+    [
+      {
+        name: 'draft-visibility',
+        lines: [
+          '---',
+          `title: "${draftTitle}"`,
+          'description: "Fixture that must not reach the production output."',
+          'pubDate: 2026-05-01',
+          'draft: true',
+          '---',
+          '',
+          'Draft body.',
+        ],
+      },
+      {
+        name: 'implicitly-published',
+        lines: [
+          '---',
+          `title: "${publishedTitle}"`,
+          'description: "Fixture without a draft field."',
+          'pubDate: 2026-05-02',
+          '---',
+          '',
+          'Published body.',
+        ],
+      },
+    ],
+    async ([draft, published]) => {
+      const { status, output } = runBuild();
+      assert.equal(
+        status,
+        0,
+        `expected the production build to succeed with a Draft fixture:\n${output}`,
+      );
+
+      assert.equal(
+        existsSync(dist(`posts/${draft.slug}/index.html`)),
+        false,
+        'expected a Draft Post to have no emitted route in production',
+      );
+      assert.ok(
+        existsSync(dist(`posts/${published.slug}/index.html`)),
+        'expected a Post without a draft field to be emitted',
+      );
+
+      const home = readDist('index.html');
+      assert.equal(
+        home.includes(draftTitle),
+        false,
+        'expected a Draft Post title to be absent from the home listing',
+      );
+      assert.equal(
+        home.includes(`${BASE_PATH}/posts/${draft.slug}/`),
+        false,
+        'expected a Draft Post link to be absent from the home listing',
+      );
+      assert.ok(
+        home.includes(publishedTitle),
+        'expected a Post without a draft field to be listed',
+      );
+      assert.ok(
+        home.includes(`${BASE_PATH}/posts/${published.slug}/`),
+        'expected a Post without a draft field to be linked',
+      );
+    },
+  );
+});
+
 // This test runs a build that is expected to fail and temporarily adds a
 // fixture to src/content/posts, so it must stay after the tests that inspect
 // the repository's own successful build output.
-test('invalid or missing front matter fails the production build with a clear validation error', () => {
-  withPostFixture(
+test('invalid or missing front matter fails the production build with a clear validation error', async () => {
+  await withPostFixture(
     'invalid-front-matter',
     [
       '---',
@@ -637,8 +915,8 @@ test('invalid or missing front matter fails the production build with a clear va
 
 // This test runs a build that is expected to fail and temporarily adds a
 // fixture to src/content/pages, so it must stay after the fixture-build tests.
-test('a Page without a title fails the production build with a clear validation error', () => {
-  withPageFixture(
+test('a Page without a title fails the production build with a clear validation error', async () => {
+  await withPageFixture(
     'missing-title',
     [
       '---',
@@ -668,10 +946,10 @@ test('a Page without a title fails the production build with a clear validation 
 });
 
 // This test runs builds that are expected to fail and temporarily adds
-// fixtures to src/content/pages, so it must remain the last test in the file.
-test('Page slugs that collide with reserved top-level routes fail the production build', () => {
+// fixtures to src/content/pages, so it must stay after the fixture-build tests.
+test('Page slugs that collide with reserved top-level routes fail the production build', async () => {
   for (const file of ['posts.md', '404.md', 'rss.xml.md', '_astro.md']) {
-    withExactPageFixture(
+    await withExactPageFixture(
       file,
       [
         '---',
@@ -702,6 +980,69 @@ test('Page slugs that collide with reserved top-level routes fail the production
           `expected the build error to explain that ${slug} is reserved`,
         );
       },
+    );
+  }
+});
+
+// This test starts a development server with a temporary Draft fixture, so it
+// must remain the last test in the file.
+test('the local dev server serves a Draft Post at its route and lists it in the preview', async () => {
+  const stamp = `${process.pid}-${Date.now()}`;
+  const file = `tmp-${stamp}-dev-draft.md`;
+  const path = join(POSTS_DIR, file);
+  const slug = toSlug(file);
+  const title = `Dev draft fixture ${stamp}`;
+  const href = `${BASE_PATH}/posts/${slug}/`;
+  let server;
+
+  try {
+    writeFileSync(
+      path,
+      [
+        '---',
+        `title: "${title}"`,
+        'description: "Fixture that only the local dev server should expose."',
+        'pubDate: 2026-05-03',
+        'draft: true',
+        '---',
+        '',
+        'Draft body only for the dev server.',
+        '',
+      ].join('\n'),
+    );
+
+    const port = await freePort();
+    server = startDevServer(port);
+    const homeUrl = `http://127.0.0.1:${port}${BASE_PATH}/`;
+    await waitForDevServer(homeUrl, server);
+
+    const draft = await fetch(`http://127.0.0.1:${port}${href}`);
+    assert.equal(
+      draft.status,
+      200,
+      'expected the local dev server to serve the Draft route',
+    );
+    assert.ok(
+      (await draft.text()).includes(title),
+      'expected the Draft route to render its title',
+    );
+
+    const home = await (await fetch(homeUrl)).text();
+    assert.ok(
+      home.includes(title),
+      'expected the local preview to list the Draft Post',
+    );
+    assert.ok(
+      home.includes(`href="${href}"`),
+      'expected the local preview to link to the Draft Post',
+    );
+  } finally {
+    await stopDevServer(server);
+    rmSync(path, { force: true });
+    assert.equal(
+      existsSync(path),
+      false,
+      `expected temporary fixture ${file} to be cleaned up`,
     );
   }
 });

@@ -15,6 +15,7 @@ const posts = defineCollection({
     title: z.string().min(1),
     description: z.string().min(1),
     pubDate: z.coerce.date(),
+    draft: z.boolean().default(false),
   }),
 });
 
