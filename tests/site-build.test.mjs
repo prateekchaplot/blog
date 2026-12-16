@@ -59,6 +59,27 @@ const resolveInternalReference = (reference) => {
   return existsSync(dist(file)) && statSync(dist(file)).isFile();
 };
 
+const absolutePostHref = (slug) => `${ORIGIN}${BASE_PATH}/posts/${slug}/`;
+
+// Mirrors the feed's documented link rules: root-relative references carry the
+// base path, other relative references resolve against the Post URL.
+const absoluteContentReference = (reference, baseUrl) => {
+  if (reference === '' || reference.startsWith('#')) return reference;
+
+  if (reference.startsWith('/') && !reference.startsWith('//')) {
+    const base = BASE_PATH.replace(/\/+$/, '');
+    return reference === base || reference.startsWith(`${base}/`)
+      ? `${ORIGIN}${reference}`
+      : `${ORIGIN}${base}${reference}`;
+  }
+
+  try {
+    return new URL(reference, baseUrl).href;
+  } catch {
+    return reference;
+  }
+};
+
 const localReferences = (html) =>
   [...html.matchAll(/\b(?:href|src)="([^"]+)"/gi)]
     .map((match) => match[1])
@@ -175,15 +196,22 @@ const feedText = (element, name) => {
   return child.text.trim();
 };
 
+const makeFeedNode = (name, attributes = {}) => ({
+  name,
+  attributes,
+  children: [],
+  text: '',
+});
+
 // Parses dist/rss.xml with a strict XML parser so malformed escaping or
 // mismatched tags fail the test rather than slipping through string matching.
 const readFeedChannel = () => {
-  const document = { name: '#document', attributes: {}, children: [], text: '' };
+  const document = makeFeedNode('#document');
   const stack = [document];
   const parser = sax.parser(true, { trim: false });
 
   parser.onopentag = ({ name, attributes }) => {
-    const element = { name, attributes, children: [], text: '' };
+    const element = makeFeedNode(name, attributes);
     stack.at(-1).children.push(element);
     stack.push(element);
   };
@@ -419,8 +447,9 @@ const waitForDevServer = async (url, child) => {
   );
 };
 
-const assertRenderedMarkdown = (html, markdown) => {
+const assertRenderedMarkdown = (html, markdown, options = {}) => {
   const stripped = stripFencedCode(markdown);
+  const linkHref = options.linkHref ?? ((href) => href);
 
   for (const level of [2, 3, 4, 5, 6]) {
     if (new RegExp(`^#{${level}}\\s`, 'm').test(stripped)) {
@@ -455,9 +484,10 @@ const assertRenderedMarkdown = (html, markdown) => {
   for (const [, text, href] of stripped.matchAll(
     /\[([^\]]+)\]\(([^)]+)\)/g,
   )) {
+    const expectedHref = linkHref(href);
     assert.ok(
-      html.includes(`href="${href}"`),
-      `expected link to ${href} to render`,
+      html.includes(`href="${expectedHref}"`),
+      `expected link to ${expectedHref} to render`,
     );
     assert.ok(
       html.includes(`>${text}</a>`),
@@ -576,7 +606,7 @@ test('every Published Post is emitted at its base-prefixed detail route with met
     assert.ok(canonical, `expected a canonical link on ${route}`);
     assert.equal(
       attrValue(canonical, 'href'),
-      `${ORIGIN}${BASE_PATH}/posts/${post.slug}/`,
+      absolutePostHref(post.slug),
     );
 
     const time = html.match(
@@ -660,10 +690,6 @@ test('home page lists every Published Post newest first with title, formatted da
 
 test('production build emits a well-formed RSS 2.0 feed with channel metadata from the site configuration', () => {
   assert.ok(
-    existsSync(dist('rss.xml')),
-    'expected dist/rss.xml to be emitted for the site-relative /rss.xml route',
-  );
-  assert.ok(
     resolveInternalReference(`${BASE_PATH}/rss.xml`),
     `expected ${BASE_PATH}/rss.xml to resolve to the emitted feed`,
   );
@@ -693,7 +719,7 @@ test('RSS feed lists only Published Posts newest first with absolute base-prefix
 
   expected.forEach((post, index) => {
     const item = items[index];
-    const href = `${ORIGIN}${BASE_PATH}/posts/${post.slug}/`;
+    const href = absolutePostHref(post.slug);
 
     assert.equal(
       feedText(item, 'title'),
@@ -729,7 +755,7 @@ test('RSS feed lists only Published Posts newest first with absolute base-prefix
       `expected the Draft ${draft.data.title} to be absent from the feed`,
     );
     assert.equal(
-      xml.includes(`${ORIGIN}${BASE_PATH}/posts/${draft.slug}/`),
+      xml.includes(absolutePostHref(draft.slug)),
       false,
       'expected no feed link to a Draft',
     );
@@ -753,7 +779,10 @@ test('every feed item includes the full rendered Post HTML', () => {
         `expected rendered content for ${post.data.title}`,
       );
     }
-    assertRenderedMarkdown(content.text, post.body);
+    assertRenderedMarkdown(content.text, post.body, {
+      linkHref: (href) =>
+        absoluteContentReference(href, absolutePostHref(post.slug)),
+    });
   });
 });
 
@@ -763,15 +792,16 @@ test('every emitted page declares the RSS feed with a base-prefixed autodiscover
   assert.ok(routes.length > 0, 'expected at least one emitted HTML page');
 
   for (const route of routes) {
-    const autodiscovery = attrs(readDist(route), 'link').find(
-      (tag) =>
-        attrValue(tag, 'rel') === 'alternate' &&
-        attrValue(tag, 'type') === 'application/rss+xml',
-    );
+    const autodiscovery = findTag(readDist(route), 'link', 'rel', 'alternate');
 
     assert.ok(
       autodiscovery,
       `expected an RSS autodiscovery link on ${route}`,
+    );
+    assert.equal(
+      attrValue(autodiscovery, 'type'),
+      'application/rss+xml',
+      `expected an RSS autodiscovery type on ${route}`,
     );
     assert.equal(
       attrValue(autodiscovery, 'href'),
@@ -1108,7 +1138,7 @@ test('home page orders Posts newest first with a deterministic slug tie-breaker'
 
       const feedLinks = feedItems().map((item) => feedText(item, 'link'));
       const expectedFeedLinks = expected.map(
-        (post) => `${ORIGIN}${BASE_PATH}/posts/${post.slug}/`,
+        (post) => absolutePostHref(post.slug),
       );
       assert.deepEqual(
         feedLinks,
@@ -1116,7 +1146,7 @@ test('home page orders Posts newest first with a deterministic slug tie-breaker'
         'expected the feed to use the same newest-first, slug-tie-break order as the home listing',
       );
       assert.ok(
-        feedLinks.includes(`${ORIGIN}${BASE_PATH}/posts/${future.slug}/`),
+        feedLinks.includes(absolutePostHref(future.slug)),
         'expected a future-dated Post to be present in the feed',
       );
 
@@ -1231,7 +1261,7 @@ test('a Draft Post has no production route or home listing while a Post without 
         'expected a Draft Post title to be absent from the feed',
       );
       assert.equal(
-        feed.includes(`${ORIGIN}${BASE_PATH}/posts/${draft.slug}/`),
+        feed.includes(absolutePostHref(draft.slug)),
         false,
         'expected no feed link to a Draft Post',
       );
@@ -1240,7 +1270,7 @@ test('a Draft Post has no production route or home listing while a Post without 
         'expected a Post without a draft field to be in the feed',
       );
       assert.ok(
-        feed.includes(`${ORIGIN}${BASE_PATH}/posts/${published.slug}/`),
+        feed.includes(absolutePostHref(published.slug)),
         'expected the feed to link to a Post without a draft field',
       );
     },
@@ -1250,6 +1280,72 @@ test('a Draft Post has no production route or home listing while a Post without 
 // This test runs a build that is expected to fail and temporarily adds a
 // fixture to src/content/posts, so it must stay after the tests that inspect
 // the repository's own successful build output.
+// This test runs a production build with a temporary fixture, so it must stay
+// after the tests that inspect the repository's own build output.
+test('RSS item content rewrites relative links and assets to absolute base-prefixed URLs', async () => {
+  const title = `RSS link fixture ${process.pid}-${Date.now()}`;
+
+  await withPostFixture(
+    'rss-relative-links',
+    [
+      '---',
+      `title: "${title}"`,
+      'description: "Fixture for absolute feed content links."',
+      'pubDate: 2026-07-01',
+      '---',
+      '',
+      'See [About](/about/), [a sibling Post](../hello-world/), an',
+      '[external site](https://example.com/), and [a fragment](#details).',
+      '',
+      '![A placeholder image](/image.png)',
+      '',
+      '## Details',
+      '',
+      'Body text.',
+    ],
+    ({ slug }) => {
+      const { status, output } = runBuild();
+      assert.equal(
+        status,
+        0,
+        `expected the production build to succeed for the link fixture:\n${output}`,
+      );
+
+      const postUrl = absolutePostHref(slug);
+      const item = feedItems().find(
+        (entry) => feedText(entry, 'title') === title,
+      );
+      assert.ok(item, 'expected the fixture Post in the feed');
+
+      const contentElement = feedChild(item, 'content:encoded');
+      assert.ok(contentElement, 'expected full content in the fixture item');
+      const content = contentElement.text;
+      const references = [
+        ['href', '/about/'],
+        ['href', '../hello-world/'],
+        ['src', '/image.png'],
+      ];
+      for (const [attribute, reference] of references) {
+        assert.ok(
+          content.includes(
+            `${attribute}="${absoluteContentReference(reference, postUrl)}"`,
+          ),
+          `expected the feed content to absolutize ${reference}`,
+        );
+      }
+
+      assert.ok(
+        content.includes('href="https://example.com/"'),
+        'expected an absolute external link to stay unchanged',
+      );
+      assert.ok(
+        content.includes('href="#details"'),
+        'expected a fragment to stay unchanged',
+      );
+    },
+  );
+});
+
 test('invalid or missing front matter fails the production build with a clear validation error', async () => {
   await withPostFixture(
     'invalid-front-matter',
