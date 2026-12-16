@@ -7,7 +7,7 @@ interface Props {
   title?: string;
   description?: string;
   /** Open Graph type: Posts are articles, everything else is a website. */
-  type?: 'website' | 'article';
+  ogType?: 'website' | 'article';
   /**
    * Absolute canonical URL. Defaults to the current route. Pass `null` for
    * pages without a real address, such as the static 404 page.
@@ -19,7 +19,7 @@ interface Props {
 const {
   title,
   description = site.tagline,
-  type = 'website',
+  ogType = 'website',
   canonical = url(Astro.url.pathname, { absolute: true }),
   noindex = false,
 } = Astro.props;
@@ -39,7 +39,7 @@ const aboutPage = await getAboutPage();
     {noindex && <meta name="robots" content="noindex" />}
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
-    <meta property="og:type" content={type} />
+    <meta property="og:type" content={ogType} />
     {canonical && <meta property="og:url" content={canonical} />}
     <meta property="og:site_name" content={site.title} />
     <link rel="icon" type="image/svg+xml" href={url('/favicon.svg')} />

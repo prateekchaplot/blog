@@ -38,13 +38,6 @@ const attrValue = (tag, name) => {
 const findTag = (html, name, attr, value) =>
   attrs(html, name).find((tag) => attrValue(tag, attr) === value);
 
-const ogTag = (html, property) => findTag(html, 'meta', 'property', property);
-
-const documentTitle = (html) =>
-  tagHtml(html, 'title')
-    .replace(/<\/?title\b[^>]*>/gi, '')
-    .trim();
-
 const tagHtml = (html, name) => {
   const match = html.match(
     new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'i'),
@@ -52,6 +45,16 @@ const tagHtml = (html, name) => {
   assert.ok(match, `expected a <${name}> element`);
   return match[0];
 };
+
+const ogTag = (html, property) => findTag(html, 'meta', 'property', property);
+
+const textOf = (markup) =>
+  markup
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const documentTitle = (html) => textOf(tagHtml(html, 'title'));
 
 // Mirrors the base-path join rules from src/config.ts without importing it.
 const resolveInternalReference = (reference) => {
@@ -66,7 +69,9 @@ const resolveInternalReference = (reference) => {
   return existsSync(dist(file)) && statSync(dist(file)).isFile();
 };
 
-const absolutePostHref = (slug) => `${ORIGIN}${BASE_PATH}/posts/${slug}/`;
+const absoluteHref = (pathname) => `${ORIGIN}${BASE_PATH}${pathname}`;
+
+const absolutePostHref = (slug) => absoluteHref(`/posts/${slug}/`);
 
 // Mirrors the feed's documented link rules: root-relative references carry the
 // base path, other relative references resolve against the Post URL.
@@ -97,6 +102,17 @@ const assertLocalReferencesResolve = (html, context) => {
   assert.ok(references.length > 0, `expected local references in ${context}`);
 
   for (const reference of references) {
+    if (reference.startsWith('#')) {
+      const fragment = reference.slice(1);
+      if (fragment) {
+        assert.ok(
+          new RegExp(`\\sid="${escapeRegExp(fragment)}"`).test(html),
+          `expected fragment ${reference} in ${context} to target an element id`,
+        );
+      }
+      continue;
+    }
+
     assert.ok(
       resolveInternalReference(reference),
       `expected local reference ${reference} in ${context} to be base-prefixed and exist in dist`,
@@ -281,27 +297,27 @@ const emittedHtmlFiles = (directory = '', files = []) => {
 
 // Expected SEO metadata for every content-driven route, derived from the
 // repository content and the documented URL rules rather than from src/.
-const seoRoutes = () => [
+const seoExpectations = () => [
   {
     route: 'index.html',
     title: SITE_TITLE,
     description: null,
-    url: `${ORIGIN}${BASE_PATH}/`,
-    type: 'website',
+    url: absoluteHref('/'),
+    ogType: 'website',
   },
   ...readPublishedPosts().map((post) => ({
     route: `posts/${post.slug}/index.html`,
     title: `${post.data.title} | ${SITE_TITLE}`,
     description: post.data.description,
     url: absolutePostHref(post.slug),
-    type: 'article',
+    ogType: 'article',
   })),
   ...readPages().map((page) => ({
     route: `${page.slug}/index.html`,
     title: `${page.data.title} | ${SITE_TITLE}`,
     description: page.data.description ?? null,
-    url: `${ORIGIN}${BASE_PATH}/${page.slug}/`,
-    type: 'website',
+    url: absoluteHref(`/${page.slug}/`),
+    ogType: 'website',
   })),
 ];
 
@@ -929,11 +945,17 @@ test('the header links to the About Page from the home page, Post pages, and Pag
 });
 
 test('home, Post, and Page pages carry distinct titles, canonical URLs, and Open Graph metadata with absolute base-prefixed URLs', () => {
-  const routes = seoRoutes();
-  assert.ok(routes.length > 1, 'expected home, Post, and Page routes');
+  const expectations = seoExpectations();
+  assert.ok(expectations.length > 1, 'expected home, Post, and Page routes');
   const titles = new Set();
 
-  for (const { route, title, description, url: expectedUrl, type } of routes) {
+  for (const {
+    route,
+    title,
+    description,
+    url: expectedUrl,
+    ogType: expectedOgType,
+  } of expectations) {
     const html = readDist(route);
     const pageTitle = documentTitle(html);
 
@@ -981,19 +1003,14 @@ test('home, Post, and Page pages carry distinct titles, canonical URLs, and Open
 
     assert.equal(attrValue(ogTitle, 'content'), pageTitle);
     assert.equal(attrValue(ogDescription, 'content'), descriptionValue);
-    assert.equal(attrValue(ogType, 'content'), type);
+    assert.equal(attrValue(ogType, 'content'), expectedOgType);
     assert.equal(attrValue(ogUrl, 'content'), expectedUrl);
     assert.equal(attrValue(ogSiteName, 'content'), SITE_TITLE);
-
-    assert.ok(
-      expectedUrl.startsWith(`${ORIGIN}${BASE_PATH}/`),
-      `expected the canonical/og:url on ${route} to be an absolute base-prefixed URL`,
-    );
   }
 
   assert.equal(
     titles.size,
-    routes.length,
+    expectations.length,
     'expected every route to have a distinct title',
   );
 });
@@ -1050,6 +1067,15 @@ test('the 404 page uses the shared layout, explains the miss, and links home und
   assert.ok(robots, 'expected the 404 page to declare indexing rules');
   assert.equal(attrValue(robots, 'content'), 'noindex');
 
+  // A static 404 has no canonical address, so the shared layout omits both the
+  // canonical link and Open Graph url while keeping every other head tag.
+  assert.equal(findTag(html, 'link', 'rel', 'canonical'), undefined);
+  assert.equal(ogTag(html, 'og:url'), undefined);
+  assert.ok(ogTag(html, 'og:title'));
+  assert.ok(ogTag(html, 'og:description'));
+  assert.ok(ogTag(html, 'og:type'));
+  assert.ok(ogTag(html, 'og:site_name'));
+
   // Shared layout: skip link, header, main landmark, footer, RSS autodiscovery.
   assert.ok(
     attrs(html, 'a').some((tag) => attrValue(tag, 'href') === '#main'),
@@ -1080,7 +1106,7 @@ test('the 404 page uses the shared layout, explains the miss, and links home und
 
   const main = tagHtml(html, 'main');
   assert.match(
-    main.replace(/<[^>]+>/g, ' '),
+    textOf(main),
     /not found|not here|could not find|couldn't find|does not exist/i,
     'expected the 404 page to show a not-found message',
   );
