@@ -1,6 +1,7 @@
 ---
 import '../styles/global.css';
 import { site, url } from '../config';
+import { ABOUT_PAGE_SLUG, pagePath } from '../lib/pages';
 
 interface Props {
   title?: string;
@@ -25,6 +26,9 @@ const canonical = url(Astro.url.pathname, { absolute: true });
     <a class="skip-link" href="#main">Skip to content</a>
     <header class="site-header">
       <a class="site-title" href={url('/')}>{site.title}</a>
+      <nav class="site-nav" aria-label="Primary">
+        <a href={pagePath(ABOUT_PAGE_SLUG)}>About</a>
+      </nav>
     </header>
     <main id="main">
       <slot />

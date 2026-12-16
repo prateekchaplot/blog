@@ -4,10 +4,14 @@
 
 **Blocked by:** 02 (Publish a Post from Markdown).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Page front matter accepts a required `title` and optional `description`, with slug derived from the filename.
-- [ ] The seed About Page is emitted at its base-prefixed `/about/` route and renders its title and Markdown body using the shared layout.
-- [ ] The shared header includes a working base-prefixed link to the About Page from the home page, Post pages, and Page pages.
-- [ ] Page slugs that collide with reserved top-level routes are rejected at build time with a clear error and the rule is documented.
-- [ ] Build-output tests assert the Page route, rendered content, header link resolution, and collision rejection with cleanup of any temporary fixture.
+- [x] Page front matter accepts a required `title` and optional `description`, with slug derived from the filename.
+- [x] The seed About Page is emitted at its base-prefixed `/about/` route and renders its title and Markdown body using the shared layout.
+- [x] The shared header includes a working base-prefixed link to the About Page from the home page, Post pages, and Page pages.
+- [x] Page slugs that collide with reserved top-level routes are rejected at build time with a clear error and the rule is documented.
+- [x] Build-output tests assert the Page route, rendered content, header link resolution, and collision rejection with cleanup of any temporary fixture.
+
+## Comments
+
+- Implemented the `pages` content collection with filename-derived Slugs, a required `title`, an optional `description`, and a build-time guard against reserved top-level Slugs. Added the seed About Page, the root Page route, the shared header About link, README authoring notes, and build-output tests covering Page rendering, header link resolution, optional descriptions, missing titles, and reserved-Slug rejection with guaranteed fixture cleanup. Verified with `npm test` and `npm run check`.

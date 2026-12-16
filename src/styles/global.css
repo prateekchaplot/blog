@@ -80,6 +80,11 @@ a:hover {
   text-decoration: none;
 }
 
+.site-nav {
+  margin-left: auto;
+  font-size: 0.9rem;
+}
+
 main {
   flex: 1;
   padding: var(--space-8) 0;
@@ -118,6 +123,10 @@ main {
 
 .post-header h1 {
   margin: 0 0 var(--space-2);
+}
+
+.page-header h1 {
+  margin: 0 0 var(--space-6);
 }
 
 .prose :is(h2, h3, h4) {

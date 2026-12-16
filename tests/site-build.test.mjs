@@ -58,6 +58,7 @@ const resolveInternalReference = (reference) => {
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const POSTS_DIR = fileURLToPath(new URL('../src/content/posts', import.meta.url));
+const PAGES_DIR = fileURLToPath(new URL('../src/content/pages', import.meta.url));
 
 const escapeRegExp = (value) =>
   value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -91,14 +92,17 @@ const toSlug = (file) =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 
-const readPosts = () =>
-  readdirSync(POSTS_DIR)
+const readContent = (directory) =>
+  readdirSync(directory)
     .filter((file) => file.endsWith('.md'))
     .map((file) => {
-      const source = readFileSync(join(POSTS_DIR, file), 'utf8');
+      const source = readFileSync(join(directory, file), 'utf8');
       const { data, body } = parseFrontMatter(source);
       return { file, slug: toSlug(file), source, body, data };
     });
+
+const readPosts = () => readContent(POSTS_DIR);
+const readPages = () => readContent(PAGES_DIR);
 
 const toDate = (value) =>
   new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value);
@@ -136,10 +140,37 @@ const runBuild = () => {
   };
 };
 
-const withPostFixture = (name, lines, callback) => {
+const withFixture = (directory, name, lines, callback) => {
   const stamp = `${process.pid}-${Date.now()}`;
   const file = `tmp-${stamp}-${name}.md`;
-  const path = join(POSTS_DIR, file);
+  const path = join(directory, file);
+
+  try {
+    writeFileSync(path, [...lines, ''].join('\n'));
+    return callback({ file, slug: toSlug(file), path });
+  } finally {
+    rmSync(path, { force: true });
+    assert.equal(
+      existsSync(path),
+      false,
+      `expected temporary fixture ${file} to be cleaned up`,
+    );
+  }
+};
+
+const withPostFixture = (name, lines, callback) =>
+  withFixture(POSTS_DIR, name, lines, callback);
+
+const withPageFixture = (name, lines, callback) =>
+  withFixture(PAGES_DIR, name, lines, callback);
+
+const withExactPageFixture = (file, lines, callback) => {
+  const path = join(PAGES_DIR, file);
+  assert.equal(
+    existsSync(path),
+    false,
+    `refusing to overwrite existing Page fixture ${file}`,
+  );
 
   try {
     writeFileSync(path, [...lines, ''].join('\n'));
@@ -411,6 +442,118 @@ test('home page lists every Post newest first with title, formatted date, descri
   });
 });
 
+test('every Page is emitted at its base-prefixed root route with title and rendered Markdown', () => {
+  const pages = readPages();
+  assert.ok(pages.length > 0, 'expected at least one Page in src/content/pages');
+
+  for (const page of pages) {
+    const route = `${page.slug}/index.html`;
+    assert.ok(
+      existsSync(dist(route)),
+      `expected dist/${route} to be emitted for ${page.file}`,
+    );
+
+    const html = readDist(route);
+    const title = page.data.title;
+
+    assert.match(
+      tagHtml(html, 'title'),
+      new RegExp(escapeRegExp(title)),
+      `expected <title> to include ${title} on ${route}`,
+    );
+    assert.match(
+      tagHtml(html, 'h1'),
+      new RegExp(escapeRegExp(title)),
+      `expected the page heading to show ${title} on ${route}`,
+    );
+
+    const metaDescription = findTag(html, 'meta', 'name', 'description');
+    assert.ok(metaDescription, `expected a meta description on ${route}`);
+    assert.ok(attrValue(metaDescription, 'content')?.trim().length > 0);
+
+    const canonical = findTag(html, 'link', 'rel', 'canonical');
+    assert.ok(canonical, `expected a canonical link on ${route}`);
+    assert.equal(
+      attrValue(canonical, 'href'),
+      `${ORIGIN}${BASE_PATH}/${page.slug}/`,
+    );
+
+    assertRenderedMarkdown(html, page.body);
+  }
+});
+
+test('the header links to the About Page from the home page, Post pages, and Page pages', () => {
+  assert.ok(
+    readPages().some((page) => page.slug === 'about'),
+    'expected an About Page in src/content/pages',
+  );
+
+  const href = `${BASE_PATH}/about/`;
+  assert.ok(
+    resolveInternalReference(href),
+    `expected the About link ${href} to resolve to emitted output`,
+  );
+
+  const routes = [
+    'index.html',
+    ...readPosts().map((post) => `posts/${post.slug}/index.html`),
+    ...readPages().map((page) => `${page.slug}/index.html`),
+  ];
+
+  for (const route of routes) {
+    const header = tagHtml(readDist(route), 'header');
+    const aboutLink = header.match(
+      new RegExp(
+        `<a\\b[^>]*\\bhref="${escapeRegExp(href)}"[^>]*>([\\s\\S]*?)<\\/a>`,
+        'i',
+      ),
+    );
+
+    assert.ok(
+      aboutLink,
+      `expected the header on ${route} to link to the About Page at ${href}`,
+    );
+    assert.match(aboutLink[1], /About/i, `expected the link text on ${route}`);
+  }
+});
+
+// This test runs a production build with a temporary fixture, so it must stay
+// after the tests that inspect the repository's own build output.
+test('a Page without a description builds and is emitted', () => {
+  withPageFixture(
+    'no-description',
+    [
+      '---',
+      'title: "Page without description"',
+      'slug: "front-matter-page-slug"',
+      '---',
+      '',
+      'A Page body.',
+    ],
+    ({ slug }) => {
+      const { status, output } = runBuild();
+      assert.equal(
+        status,
+        0,
+        `expected the production build to succeed for a valid Page fixture:\n${output}`,
+      );
+      assert.ok(
+        existsSync(dist(`${slug}/index.html`)),
+        `expected the Page to be emitted from its filename slug ${slug}`,
+      );
+      assert.equal(
+        existsSync(dist('front-matter-page-slug/index.html')),
+        false,
+        'expected a Page front matter slug to be ignored',
+      );
+
+      const html = readDist(`${slug}/index.html`);
+      assert.match(tagHtml(html, 'h1'), /Page without description/);
+      assert.match(html, /A Page body\./);
+    },
+  );
+});
+
 // This test runs a production build with a temporary fixture, so it must stay
 // after the tests that inspect the repository's own build output.
 test('a Post slug comes from its filename, not front matter', () => {
@@ -449,7 +592,8 @@ test('a Post slug comes from its filename, not front matter', () => {
 });
 
 // This test runs a build that is expected to fail and temporarily adds a
-// fixture to src/content/posts, so it must remain the last test in the file.
+// fixture to src/content/posts, so it must stay after the tests that inspect
+// the repository's own successful build output.
 test('invalid or missing front matter fails the production build with a clear validation error', () => {
   withPostFixture(
     'invalid-front-matter',
@@ -480,4 +624,71 @@ test('invalid or missing front matter fails the production build with a clear va
       }
     },
   );
+});
+
+// This test runs a build that is expected to fail and temporarily adds a
+// fixture to src/content/pages, so it must stay after the fixture-build tests.
+test('a Page without a title fails the production build with a clear validation error', () => {
+  withPageFixture(
+    'missing-title',
+    [
+      '---',
+      'description: "Fixture with no required title."',
+      '---',
+      '',
+      'Body.',
+    ],
+    ({ file, slug }) => {
+      const { status, output } = runBuild();
+      assert.notEqual(
+        status,
+        0,
+        'expected the production build to fail for a Page without a title',
+      );
+      assert.ok(
+        output.includes(slug),
+        `expected the build error to name ${file}`,
+      );
+      assert.match(
+        output,
+        /\btitle\b/,
+        'expected the build error to mention title',
+      );
+    },
+  );
+});
+
+// This test runs builds that are expected to fail and temporarily adds
+// fixtures to src/content/pages, so it must remain the last test in the file.
+test('Page slugs that collide with reserved top-level routes fail the production build', () => {
+  for (const file of ['posts.md', '404.md', 'index.md']) {
+    withExactPageFixture(
+      file,
+      [
+        '---',
+        'title: "Reserved slug fixture"',
+        'description: "Fixture that collides with a reserved top-level route."',
+        '---',
+        '',
+        'Body.',
+      ],
+      ({ slug }) => {
+        const { status, output } = runBuild();
+        assert.notEqual(
+          status,
+          0,
+          `expected the production build to reject the reserved Page slug ${slug}`,
+        );
+        assert.ok(
+          output.includes(file),
+          `expected the build error to name ${file}`,
+        );
+        assert.match(
+          output,
+          /reserved/i,
+          `expected the build error to explain that ${slug} is reserved`,
+        );
+      },
+    );
+  }
 });
