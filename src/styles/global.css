@@ -153,9 +153,7 @@ main {
 
 .prose pre {
   padding: var(--space-4);
-  background: var(--color-surface);
   border-radius: 4px;
-  overflow-x: auto;
 }
 
 .prose pre code {

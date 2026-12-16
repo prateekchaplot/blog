@@ -82,6 +82,8 @@ const parseFrontMatter = (source) => {
   return { data, body: source.slice(match[0].length) };
 };
 
+// These mirror the documented slug and date-format rules without importing
+// src/, so tests stay at the public build-output seam.
 const toSlug = (file) =>
   file
     .replace(/\.md$/i, '')
@@ -111,8 +113,49 @@ const formatDate = (date) =>
     timeZone: 'UTC',
   }).format(date);
 
+const stripFencedCode = (markdown) =>
+  markdown.replace(/^```[\s\S]*?^```/gm, '');
+
+const stripStrongEmphasis = (markdown) =>
+  markdown.replace(/\*\*[^*]+\*\*/g, '');
+
+const runBuild = () => {
+  const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+  const result = spawnSync(npm, ['run', 'build'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+    shell: process.platform === 'win32',
+    timeout: 180_000,
+  });
+  return {
+    status: result.status,
+    output: `${result.stdout ?? ''}\n${result.stderr ?? ''}`.replace(
+      /\u001b\[[0-9;]*m/g,
+      '',
+    ),
+  };
+};
+
+const withPostFixture = (name, lines, callback) => {
+  const stamp = `${process.pid}-${Date.now()}`;
+  const file = `tmp-${stamp}-${name}.md`;
+  const path = join(POSTS_DIR, file);
+
+  try {
+    writeFileSync(path, [...lines, ''].join('\n'));
+    return callback({ file, slug: toSlug(file), path });
+  } finally {
+    rmSync(path, { force: true });
+    assert.equal(
+      existsSync(path),
+      false,
+      `expected temporary fixture ${file} to be cleaned up`,
+    );
+  }
+};
+
 const assertRenderedMarkdown = (html, markdown) => {
-  const stripped = markdown.replace(/^```[\s\S]*?^```/gm, '');
+  const stripped = stripFencedCode(markdown);
 
   for (const level of [2, 3, 4, 5, 6]) {
     if (new RegExp(`^#{${level}}\\s`, 'm').test(stripped)) {
@@ -164,7 +207,7 @@ const assertRenderedMarkdown = (html, markdown) => {
     );
   }
 
-  const withoutStrong = stripped.replace(/\*\*[^*]+\*\*/g, '');
+  const withoutStrong = stripStrongEmphasis(stripped);
   for (const [, text] of withoutStrong.matchAll(/\*([^*\n]+)\*/g)) {
     assert.ok(
       html.includes(`<em>${text}</em>`),
@@ -292,32 +335,34 @@ test('every Post is emitted at its base-prefixed detail route with metadata and 
   }
 });
 
+const markdownConstructs = (source) => {
+  const body = stripFencedCode(source);
+  return {
+    'a fenced code block': /^```/m.test(source),
+    'a heading': /^#{2,3}\s/m.test(body),
+    'a list': /^[-*]\s/m.test(body),
+    'a link': /\[[^\]]+\]\([^)]+\)/.test(body),
+    'strong emphasis': /\*\*[^*]+\*\*/.test(body),
+    emphasis: /\*[^*\n]+\*/.test(stripStrongEmphasis(body)),
+    'a blockquote': /^>\s?/m.test(body),
+    'inline code': /`[^`\n]+`/.test(body),
+  };
+};
+
 test('a Post demonstrates every standard Markdown construct', () => {
-  const posts = readPosts();
-  const bodies = posts.map((post) => post.body);
-  const withoutFences = bodies
-    .map((body) => body.replace(/^```[\s\S]*?^```/gm, ''))
-    .join('\n');
+  const posts = readPosts().map((post) => ({
+    file: post.file,
+    missing: Object.entries(markdownConstructs(post.body))
+      .filter(([, present]) => !present)
+      .map(([name]) => name),
+  }));
 
   assert.ok(
-    bodies.some((body) => /^```/m.test(body)),
-    'expected a fenced code block',
+    posts.some((post) => post.missing.length === 0),
+    `expected one Post to demonstrate every standard Markdown construct; missing: ${posts
+      .map((post) => `${post.file}: ${post.missing.join(', ') || 'none'}`)
+      .join('; ')}`,
   );
-  assert.match(withoutFences, /^#{2,3}\s/m, 'expected a heading');
-  assert.match(withoutFences, /^[-*]\s/m, 'expected a list');
-  assert.match(
-    withoutFences,
-    /\[[^\]]+\]\([^)]+\)/,
-    'expected a link',
-  );
-  assert.match(withoutFences, /\*\*[^*]+\*\*/, 'expected strong emphasis');
-  assert.match(
-    withoutFences.replace(/\*\*[^*]+\*\*/g, ''),
-    /\*[^*\n]+\*/,
-    'expected emphasis',
-  );
-  assert.match(withoutFences, /^>\s?/m, 'expected a blockquote');
-  assert.match(withoutFences, /`[^`\n]+`/, 'expected inline code');
 });
 
 test('home page lists every Post newest first with title, formatted date, description, and base-prefixed link', () => {
@@ -369,120 +414,70 @@ test('home page lists every Post newest first with title, formatted date, descri
 // This test runs a production build with a temporary fixture, so it must stay
 // after the tests that inspect the repository's own build output.
 test('a Post slug comes from its filename, not front matter', () => {
-  const stamp = `${process.pid}-${Date.now()}`;
-  const file = `tmp-${stamp}-filename-slug.md`;
-  const path = join(POSTS_DIR, file);
-  const overrideSlug = `overridden-${stamp}`;
+  const overrideSlug = `overridden-${process.pid}-${Date.now()}`;
 
-  try {
-    writeFileSync(
-      path,
-      [
-        '---',
-        'title: "Filename slug fixture"',
-        'description: "Fixture attempting to override its slug."',
-        'pubDate: 2026-01-02',
-        `slug: ${overrideSlug}`,
-        '---',
-        '',
-        'Body.',
-        '',
-      ].join('\n'),
-    );
-
-    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const result = spawnSync(npm, ['run', 'build'], {
-      cwd: ROOT,
-      encoding: 'utf8',
-      shell: process.platform === 'win32',
-      timeout: 180_000,
-    });
-
-    const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.replace(
-      /\u001b\[[0-9;]*m/g,
+  withPostFixture(
+    'filename-slug',
+    [
+      '---',
+      'title: "Filename slug fixture"',
+      'description: "Fixture attempting to override its slug."',
+      'pubDate: 2026-01-02',
+      `slug: ${overrideSlug}`,
+      '---',
       '',
-    );
-    assert.equal(
-      result.status,
-      0,
-      `expected the production build to succeed for a valid fixture:\n${output}`,
-    );
-    assert.ok(
-      existsSync(dist(`posts/${toSlug(file)}/index.html`)),
-      `expected the Post to be emitted from its filename slug ${toSlug(file)}`,
-    );
-    assert.equal(
-      existsSync(dist(`posts/${overrideSlug}/index.html`)),
-      false,
-      'expected a front matter slug to be ignored',
-    );
-  } finally {
-    rmSync(path, { force: true });
-  }
-
-  assert.equal(
-    existsSync(path),
-    false,
-    `expected temporary fixture ${file} to be cleaned up`,
+      'Body.',
+    ],
+    ({ file }) => {
+      const { status, output } = runBuild();
+      assert.equal(
+        status,
+        0,
+        `expected the production build to succeed for a valid fixture:\n${output}`,
+      );
+      assert.ok(
+        existsSync(dist(`posts/${toSlug(file)}/index.html`)),
+        `expected the Post to be emitted from its filename slug ${toSlug(file)}`,
+      );
+      assert.equal(
+        existsSync(dist(`posts/${overrideSlug}/index.html`)),
+        false,
+        'expected a front matter slug to be ignored',
+      );
+    },
   );
 });
 
 // This test runs a build that is expected to fail and temporarily adds a
 // fixture to src/content/posts, so it must remain the last test in the file.
 test('invalid or missing front matter fails the production build with a clear validation error', () => {
-  const file = `tmp-${process.pid}-${Date.now()}-invalid-front-matter.md`;
-  const path = join(POSTS_DIR, file);
-
-  try {
-    writeFileSync(
-      path,
-      [
-        '---',
-        'description: "Fixture with missing and malformed required fields."',
-        'pubDate: not-a-date',
-        '---',
-        '',
-        'Body.',
-        '',
-      ].join('\n'),
-    );
-
-    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-    const result = spawnSync(npm, ['run', 'build'], {
-      cwd: ROOT,
-      encoding: 'utf8',
-      shell: process.platform === 'win32',
-      timeout: 180_000,
-    });
-
-    assert.notEqual(
-      result.status,
-      0,
-      'expected the production build to fail for invalid front matter',
-    );
-
-    const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.replace(
-      /\u001b\[[0-9;]*m/g,
+  withPostFixture(
+    'invalid-front-matter',
+    [
+      '---',
+      'description: "Fixture with missing and malformed required fields."',
+      'pubDate: not-a-date',
+      '---',
       '',
-    );
-
-    assert.ok(
-      output.includes(toSlug(file)),
-      `expected the build error to name ${file}`,
-    );
-    for (const field of ['title', 'pubDate']) {
-      assert.ok(
-        new RegExp(`\\b${field}\\b`).test(output),
-        `expected the build error to mention ${field}`,
+      'Body.',
+    ],
+    ({ file }) => {
+      const { status, output } = runBuild();
+      assert.notEqual(
+        status,
+        0,
+        'expected the production build to fail for invalid front matter',
       );
-    }
-  } finally {
-    rmSync(path, { force: true });
-  }
-
-  assert.equal(
-    existsSync(path),
-    false,
-    `expected temporary fixture ${file} to be cleaned up`,
+      assert.ok(
+        output.includes(toSlug(file)),
+        `expected the build error to name ${file}`,
+      );
+      for (const field of ['title', 'pubDate']) {
+        assert.ok(
+          new RegExp(`\\b${field}\\b`).test(output),
+          `expected the build error to mention ${field}`,
+        );
+      }
+    },
   );
 });
