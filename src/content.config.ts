@@ -1,7 +1,7 @@
 import { defineCollection } from 'astro:content';
 import { glob } from 'astro/loaders';
 import { z } from 'astro/zod';
-import { assertPageSlugAvailable, slugFromEntry } from './lib/slugs';
+import { rejectReservedPageSlug, slugFromEntry } from './lib/slugs';
 
 const posts = defineCollection({
   loader: glob({
@@ -25,7 +25,7 @@ const pages = defineCollection({
     // Pages live at the site root, so their Slug is the filename alone.
     generateId: ({ entry }) => {
       const slug = slugFromEntry(entry);
-      assertPageSlugAvailable(slug, entry);
+      rejectReservedPageSlug(slug, entry);
       return slug;
     },
   }),

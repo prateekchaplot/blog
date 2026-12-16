@@ -14,4 +14,5 @@
 
 ## Comments
 
-- Implemented the `pages` content collection with filename-derived Slugs, a required `title`, an optional `description`, and a build-time guard against reserved top-level Slugs. Added the seed About Page, the root Page route, the shared header About link, README authoring notes, and build-output tests covering Page rendering, header link resolution, optional descriptions, missing titles, and reserved-Slug rejection with guaranteed fixture cleanup. Verified with `npm test` and `npm run check`.
+- Implemented the `pages` content collection with filename-derived Slugs, a required `title`, an optional `description`, and a build-time guard against reserved top-level names. Added the seed About Page, the root Page route, the shared header About link, README authoring notes, and build-output tests covering Page rendering, header link resolution, optional descriptions, missing titles, and reserved-name rejection with guaranteed fixture cleanup. Verified with `npm test` and `npm run check`.
+- Review follow-up: the reserved-name guard now checks the raw filename as well as the derived Slug, so `rss.xml.md` and `_astro.md` are rejected as documented; removed the false `index` collision; Page description propagation and Page local references are asserted; and the About link now comes from an About Page whose presence is required at build time.

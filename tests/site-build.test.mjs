@@ -56,6 +56,23 @@ const resolveInternalReference = (reference) => {
   return existsSync(dist(file)) && statSync(dist(file)).isFile();
 };
 
+const localReferences = (html) =>
+  [...html.matchAll(/\b(?:href|src)="([^"]+)"/gi)]
+    .map((match) => match[1])
+    .filter((reference) => !/^[a-z][a-z0-9+.-]*:/i.test(reference));
+
+const assertLocalReferencesResolve = (html, context) => {
+  const references = localReferences(html);
+  assert.ok(references.length > 0, `expected local references in ${context}`);
+
+  for (const reference of references) {
+    assert.ok(
+      resolveInternalReference(reference),
+      `expected local reference ${reference} in ${context} to be base-prefixed and exist in dist`,
+    );
+  }
+};
+
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const POSTS_DIR = fileURLToPath(new URL('../src/content/posts', import.meta.url));
 const PAGES_DIR = fileURLToPath(new URL('../src/content/pages', import.meta.url));
@@ -98,7 +115,7 @@ const readContent = (directory) =>
     .map((file) => {
       const source = readFileSync(join(directory, file), 'utf8');
       const { data, body } = parseFrontMatter(source);
-      return { file, slug: toSlug(file), source, body, data };
+      return { file, slug: toSlug(file), body, data };
     });
 
 const readPosts = () => readContent(POSTS_DIR);
@@ -140,14 +157,10 @@ const runBuild = () => {
   };
 };
 
-const withFixture = (directory, name, lines, callback) => {
-  const stamp = `${process.pid}-${Date.now()}`;
-  const file = `tmp-${stamp}-${name}.md`;
-  const path = join(directory, file);
-
+const withFixtureAt = (path, file, lines, callback) => {
   try {
     writeFileSync(path, [...lines, ''].join('\n'));
-    return callback({ file, slug: toSlug(file), path });
+    return callback({ file, slug: toSlug(file) });
   } finally {
     rmSync(path, { force: true });
     assert.equal(
@@ -156,6 +169,11 @@ const withFixture = (directory, name, lines, callback) => {
       `expected temporary fixture ${file} to be cleaned up`,
     );
   }
+};
+
+const withFixture = (directory, name, lines, callback) => {
+  const file = `tmp-${process.pid}-${Date.now()}-${name}.md`;
+  return withFixtureAt(join(directory, file), file, lines, callback);
 };
 
 const withPostFixture = (name, lines, callback) =>
@@ -171,18 +189,7 @@ const withExactPageFixture = (file, lines, callback) => {
     false,
     `refusing to overwrite existing Page fixture ${file}`,
   );
-
-  try {
-    writeFileSync(path, [...lines, ''].join('\n'));
-    return callback({ file, slug: toSlug(file), path });
-  } finally {
-    rmSync(path, { force: true });
-    assert.equal(
-      existsSync(path),
-      false,
-      `expected temporary fixture ${file} to be cleaned up`,
-    );
-  }
+  return withFixtureAt(path, file, lines, callback);
 };
 
 const assertRenderedMarkdown = (html, markdown) => {
@@ -296,19 +303,9 @@ test('home page renders a semantic document with site identity', () => {
 
 test('home page local references carry the base path and resolve', () => {
   const html = readDist('index.html');
-  const references = [...html.matchAll(/\b(?:href|src)="([^"]+)"/gi)]
-    .map((match) => match[1])
-    .filter((ref) => !/^[a-z][a-z0-9+.-]*:/i.test(ref));
+  assertLocalReferencesResolve(html, 'the home page');
 
-  assert.ok(references.length > 0, 'expected local references in the page');
-  for (const reference of references) {
-    assert.ok(
-      resolveInternalReference(reference),
-      `expected local reference ${reference} to be base-prefixed and exist in dist`,
-    );
-  }
-
-  const assetReferences = references.filter(
+  const assetReferences = localReferences(html).filter(
     (ref) => !ref.startsWith('#') && !ref.endsWith('/'),
   );
   assert.ok(
@@ -470,6 +467,13 @@ test('every Page is emitted at its base-prefixed root route with title and rende
     const metaDescription = findTag(html, 'meta', 'name', 'description');
     assert.ok(metaDescription, `expected a meta description on ${route}`);
     assert.ok(attrValue(metaDescription, 'content')?.trim().length > 0);
+    if (page.data.description) {
+      assert.equal(
+        attrValue(metaDescription, 'content'),
+        page.data.description,
+        `expected the Page description to render on ${route}`,
+      );
+    }
 
     const canonical = findTag(html, 'link', 'rel', 'canonical');
     assert.ok(canonical, `expected a canonical link on ${route}`);
@@ -479,6 +483,7 @@ test('every Page is emitted at its base-prefixed root route with title and rende
     );
 
     assertRenderedMarkdown(html, page.body);
+    assertLocalReferencesResolve(html, route);
   }
 });
 
@@ -550,6 +555,10 @@ test('a Page without a description builds and is emitted', () => {
       const html = readDist(`${slug}/index.html`);
       assert.match(tagHtml(html, 'h1'), /Page without description/);
       assert.match(html, /A Page body\./);
+
+      const metaDescription = findTag(html, 'meta', 'name', 'description');
+      assert.ok(metaDescription, 'expected a meta description without one in front matter');
+      assert.ok(attrValue(metaDescription, 'content')?.trim().length > 0);
     },
   );
 });
@@ -661,7 +670,7 @@ test('a Page without a title fails the production build with a clear validation 
 // This test runs builds that are expected to fail and temporarily adds
 // fixtures to src/content/pages, so it must remain the last test in the file.
 test('Page slugs that collide with reserved top-level routes fail the production build', () => {
-  for (const file of ['posts.md', '404.md', 'index.md']) {
+  for (const file of ['posts.md', '404.md', 'rss.xml.md', '_astro.md']) {
     withExactPageFixture(
       file,
       [
@@ -682,6 +691,10 @@ test('Page slugs that collide with reserved top-level routes fail the production
         assert.ok(
           output.includes(file),
           `expected the build error to name ${file}`,
+        );
+        assert.ok(
+          output.includes(slug),
+          `expected the build error to name the derived Slug ${slug}`,
         );
         assert.match(
           output,

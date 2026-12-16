@@ -9,13 +9,15 @@ example, `about.md` is published at `/blog/about/`.
 Page front matter requires a non-empty `title`. `description` is optional.
 
 Keep Page filenames lowercase and kebab-case (`my-page.md`), matching the site's
-Slug rules. The following top-level Slugs are reserved and cause the build to
-fail with an explanatory error:
+Slug rules. The following top-level names are reserved by convention and cause
+the build to fail with an explanatory error:
 
 - `posts` — the Posts namespace
 - `rss.xml` — the RSS feed
 - `404` — the not-found route
-- `index` — the home route
 - `_astro` — generated asset directory
 
-Rename a Page file rather than using one of these names.
+The check uses the filename as well as the derived Slug, so files such as
+`rss.xml.md` and `_astro.md` are rejected instead of being silently published
+under a normalized Slug. Rename a Page file rather than using one of these
+names.

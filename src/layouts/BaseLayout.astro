@@ -1,7 +1,7 @@
 ---
 import '../styles/global.css';
 import { site, url } from '../config';
-import { ABOUT_PAGE_SLUG, pagePath } from '../lib/pages';
+import { getAboutPage, pagePath } from '../lib/pages';
 
 interface Props {
   title?: string;
@@ -11,6 +11,7 @@ interface Props {
 const { title, description = site.tagline } = Astro.props;
 const pageTitle = title ? `${title} | ${site.title}` : site.title;
 const canonical = url(Astro.url.pathname, { absolute: true });
+const aboutPage = await getAboutPage();
 ---
 
 <!doctype html>
@@ -27,7 +28,7 @@ const canonical = url(Astro.url.pathname, { absolute: true });
     <header class="site-header">
       <a class="site-title" href={url('/')}>{site.title}</a>
       <nav class="site-nav" aria-label="Primary">
-        <a href={pagePath(ABOUT_PAGE_SLUG)}>About</a>
+        <a href={pagePath(aboutPage.id)}>About</a>
       </nav>
     </header>
     <main id="main">
