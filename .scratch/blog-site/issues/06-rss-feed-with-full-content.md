@@ -4,10 +4,18 @@
 
 **Blocked by:** 04 (Post ordering and Draft visibility).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A well-formed RSS 2.0 feed is emitted at the base-prefixed `rss.xml` location with channel metadata derived from the central site configuration.
-- [ ] Feed items contain only published Posts, ordered newest first with the same deterministic tie-breaker as the home listing.
-- [ ] Each item includes the full rendered Post HTML and absolute links derived from the configured site origin and base path.
-- [ ] Every emitted page includes an RSS autodiscovery link whose href respects the base path.
-- [ ] Build-output tests parse the feed XML and assert valid RSS structure, ordering, Draft exclusion, full content, absolute links, and autodiscovery links, using temporary fixtures where needed with cleanup.
+- [x] A well-formed RSS 2.0 feed is emitted at the base-prefixed `rss.xml` location with channel metadata derived from the central site configuration.
+- [x] Feed items contain only published Posts, ordered newest first with the same deterministic tie-breaker as the home listing.
+- [x] Each item includes the full rendered Post HTML and absolute links derived from the configured site origin and base path.
+- [x] Every emitted page includes an RSS autodiscovery link whose href respects the base path.
+- [x] Build-output tests parse the feed XML and assert valid RSS structure, ordering, Draft exclusion, full content, absolute links, and autodiscovery links, using temporary fixtures where needed with cleanup.
+
+## Comments
+
+- Added a static `src/pages/rss.xml.ts` endpoint that emits RSS 2.0 at `dist/rss.xml` (served at the base-prefixed `/blog/rss.xml`). Channel metadata comes from `src/config.ts`; items come from `getPublishedPosts()` in the existing newest-first/slug-tie-break order.
+- Item links and GUIDs use the single URL helper with `{ absolute: true }`, and each item carries the full `entry.rendered.html` in `<content:encoded>` (CDATA-escaped). An item with no rendered HTML fails the build instead of silently shipping empty content.
+- Added an RSS autodiscovery `<link rel="alternate" type="application/rss+xml">` to the shared `BaseLayout`, so every page (home, Posts, Pages) points at the base-prefixed feed.
+- Build-output tests now parse the feed with `sax` (new dev dependency) and assert well-formed structure, channel metadata, Published-only newest-first ordering, absolute base-prefixed links and GUIDs, full rendered Markdown, and autodiscovery on every emitted page. The ordering and Draft fixture tests also assert feed order, determinism across rebuilds, and Draft exclusion/inclusion.
+- Verified with `npm run check` and the full `npm test` suite.

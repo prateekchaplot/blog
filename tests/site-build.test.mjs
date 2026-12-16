@@ -13,6 +13,7 @@ import {
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sax from 'sax';
 
 // Expected values come from the spec, not from importing src/config.ts,
 // so tests stay at the public build-output seam.
@@ -165,6 +166,56 @@ const newestFirst = (posts) =>
     return difference || compareSlugs(a.slug, b.slug);
   });
 
+const feedChild = (element, name) =>
+  element.children.find((child) => child.name === name);
+
+const feedText = (element, name) => {
+  const child = feedChild(element, name);
+  assert.ok(child, `expected a <${name}> element in the feed`);
+  return child.text.trim();
+};
+
+// Parses dist/rss.xml with a strict XML parser so malformed escaping or
+// mismatched tags fail the test rather than slipping through string matching.
+const readFeedChannel = () => {
+  const document = { name: '#document', attributes: {}, children: [], text: '' };
+  const stack = [document];
+  const parser = sax.parser(true, { trim: false });
+
+  parser.onopentag = ({ name, attributes }) => {
+    const element = { name, attributes, children: [], text: '' };
+    stack.at(-1).children.push(element);
+    stack.push(element);
+  };
+  parser.onclosetag = () => {
+    stack.pop();
+  };
+  parser.ontext = (text) => {
+    stack.at(-1).text += text;
+  };
+  parser.oncdata = (text) => {
+    stack.at(-1).text += text;
+  };
+  parser.onerror = (error) => {
+    throw error;
+  };
+
+  parser.write(readDist('rss.xml')).close();
+  assert.equal(stack.length, 1, 'expected the feed to be well-formed XML');
+
+  const rss = document.children.find((child) => child.name === 'rss');
+  assert.ok(rss, 'expected an <rss> root element');
+  const channel = feedChild(rss, 'channel');
+  assert.ok(channel, 'expected a <channel> element in the feed');
+
+  return { rss, channel };
+};
+
+const feedItems = () => {
+  const { channel } = readFeedChannel();
+  return channel.children.filter((child) => child.name === 'item');
+};
+
 const homeListingEntries = (html) => {
   const main = tagHtml(html, 'main');
   return [...main.matchAll(/<article\b[^>]*>[\s\S]*?<\/article>/gi)].map(
@@ -177,6 +228,21 @@ const emittedPostSlugs = () =>
     .filter((entry) => entry.isDirectory())
     .map((entry) => entry.name)
     .sort();
+
+// Every emitted HTML page, relative to dist/.
+const emittedHtmlFiles = (directory = '', files = []) => {
+  for (const entry of readdirSync(dist(directory), { withFileTypes: true })) {
+    const path = directory ? `${directory}/${entry.name}` : entry.name;
+
+    if (entry.isDirectory()) {
+      emittedHtmlFiles(path, files);
+    } else if (entry.name.endsWith('.html')) {
+      files.push(path);
+    }
+  }
+
+  return files;
+};
 
 const stripFencedCode = (markdown) =>
   markdown.replace(/^```[\s\S]*?^```/gm, '');
@@ -592,6 +658,130 @@ test('home page lists every Published Post newest first with title, formatted da
   });
 });
 
+test('production build emits a well-formed RSS 2.0 feed with channel metadata from the site configuration', () => {
+  assert.ok(
+    existsSync(dist('rss.xml')),
+    'expected dist/rss.xml to be emitted for the site-relative /rss.xml route',
+  );
+  assert.ok(
+    resolveInternalReference(`${BASE_PATH}/rss.xml`),
+    `expected ${BASE_PATH}/rss.xml to resolve to the emitted feed`,
+  );
+
+  const { rss, channel } = readFeedChannel();
+  assert.equal(rss.attributes.version, '2.0');
+  assert.equal(
+    rss.attributes['xmlns:content'],
+    'http://purl.org/rss/1.0/modules/content/',
+  );
+  assert.equal(feedText(channel, 'title'), SITE_TITLE);
+  assert.equal(feedText(channel, 'link'), `${ORIGIN}${BASE_PATH}/`);
+  assert.ok(feedText(channel, 'description').length > 0);
+  assert.equal(feedText(channel, 'language'), 'en');
+});
+
+test('RSS feed lists only Published Posts newest first with absolute base-prefixed links', () => {
+  const expected = newestFirst(readPublishedPosts());
+  assert.ok(expected.length > 0, 'expected at least one Published Post');
+
+  const items = feedItems();
+  assert.equal(
+    items.length,
+    expected.length,
+    'expected one feed item per Published Post',
+  );
+
+  expected.forEach((post, index) => {
+    const item = items[index];
+    const href = `${ORIGIN}${BASE_PATH}/posts/${post.slug}/`;
+
+    assert.equal(
+      feedText(item, 'title'),
+      post.data.title,
+      `expected feed item ${index + 1} to be ${post.data.title}`,
+    );
+    assert.equal(feedText(item, 'description'), post.data.description);
+    assert.equal(
+      feedText(item, 'link'),
+      href,
+      'expected an absolute, base-prefixed item link',
+    );
+
+    const guid = feedChild(item, 'guid');
+    assert.ok(guid, 'expected a <guid> element in every feed item');
+    assert.equal(guid.attributes.isPermaLink, 'true');
+    assert.equal(guid.text.trim(), href);
+
+    const published = toDate(post.data.pubDate);
+    const pubDate = new Date(feedText(item, 'pubDate'));
+    assert.equal(
+      pubDate.getTime(),
+      published.getTime(),
+      `expected the RFC 822 pubDate for ${post.data.title}`,
+    );
+  });
+
+  const xml = readDist('rss.xml');
+  for (const draft of readPosts().filter(isDraft)) {
+    assert.equal(
+      xml.includes(draft.data.title),
+      false,
+      `expected the Draft ${draft.data.title} to be absent from the feed`,
+    );
+    assert.equal(
+      xml.includes(`${ORIGIN}${BASE_PATH}/posts/${draft.slug}/`),
+      false,
+      'expected no feed link to a Draft',
+    );
+  }
+});
+
+test('every feed item includes the full rendered Post HTML', () => {
+  const expected = newestFirst(readPublishedPosts());
+  const items = feedItems();
+  assert.equal(items.length, expected.length);
+
+  expected.forEach((post, index) => {
+    const content = feedChild(items[index], 'content:encoded');
+    assert.ok(
+      content,
+      `expected <content:encoded> for the Post ${post.data.title}`,
+    );
+    if (post.body.trim()) {
+      assert.ok(
+        content.text.trim().length > 0,
+        `expected rendered content for ${post.data.title}`,
+      );
+    }
+    assertRenderedMarkdown(content.text, post.body);
+  });
+});
+
+test('every emitted page declares the RSS feed with a base-prefixed autodiscovery link', () => {
+  const href = `${BASE_PATH}/rss.xml`;
+  const routes = emittedHtmlFiles();
+  assert.ok(routes.length > 0, 'expected at least one emitted HTML page');
+
+  for (const route of routes) {
+    const autodiscovery = attrs(readDist(route), 'link').find(
+      (tag) =>
+        attrValue(tag, 'rel') === 'alternate' &&
+        attrValue(tag, 'type') === 'application/rss+xml',
+    );
+
+    assert.ok(
+      autodiscovery,
+      `expected an RSS autodiscovery link on ${route}`,
+    );
+    assert.equal(
+      attrValue(autodiscovery, 'href'),
+      href,
+      `expected the autodiscovery href on ${route} to carry the base path`,
+    );
+    assert.equal(attrValue(autodiscovery, 'title'), SITE_TITLE);
+  }
+});
+
 test('every Page is emitted at its base-prefixed root route with title and rendered Markdown', () => {
   const pages = readPages();
   assert.ok(pages.length > 0, 'expected at least one Page in src/content/pages');
@@ -916,7 +1106,22 @@ test('home page orders Posts newest first with a deterministic slug tie-breaker'
         'expected a future-dated Post to be listed, not hidden',
       );
 
+      const feedLinks = feedItems().map((item) => feedText(item, 'link'));
+      const expectedFeedLinks = expected.map(
+        (post) => `${ORIGIN}${BASE_PATH}/posts/${post.slug}/`,
+      );
+      assert.deepEqual(
+        feedLinks,
+        expectedFeedLinks,
+        'expected the feed to use the same newest-first, slug-tie-break order as the home listing',
+      );
+      assert.ok(
+        feedLinks.includes(`${ORIGIN}${BASE_PATH}/posts/${future.slug}/`),
+        'expected a future-dated Post to be present in the feed',
+      );
+
       const firstRoutes = emittedPostSlugs();
+      const firstFeed = readDist('rss.xml');
       const { status: rebuildStatus, output: rebuildOutput } = runBuild();
       assert.equal(
         rebuildStatus,
@@ -936,6 +1141,11 @@ test('home page orders Posts newest first with a deterministic slug tie-breaker'
         emittedPostSlugs(),
         firstRoutes,
         'expected rebuilding unchanged content to preserve emitted Post routes',
+      );
+      assert.equal(
+        readDist('rss.xml'),
+        firstFeed,
+        'expected rebuilding unchanged content to preserve the feed',
       );
     },
   );
@@ -1012,6 +1222,26 @@ test('a Draft Post has no production route or home listing while a Post without 
       assert.ok(
         home.includes(`${BASE_PATH}/posts/${published.slug}/`),
         'expected a Post without a draft field to be linked',
+      );
+
+      const feed = readDist('rss.xml');
+      assert.equal(
+        feed.includes(draftTitle),
+        false,
+        'expected a Draft Post title to be absent from the feed',
+      );
+      assert.equal(
+        feed.includes(`${ORIGIN}${BASE_PATH}/posts/${draft.slug}/`),
+        false,
+        'expected no feed link to a Draft Post',
+      );
+      assert.ok(
+        feed.includes(publishedTitle),
+        'expected a Post without a draft field to be in the feed',
+      );
+      assert.ok(
+        feed.includes(`${ORIGIN}${BASE_PATH}/posts/${published.slug}/`),
+        'expected the feed to link to a Post without a draft field',
       );
     },
   );
