@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Expected values come from the spec, not from importing src/config.ts,
@@ -45,6 +54,123 @@ const resolveInternalReference = (reference) => {
       ? `${withoutBase}index.html`
       : withoutBase;
   return existsSync(dist(file)) && statSync(dist(file)).isFile();
+};
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const POSTS_DIR = fileURLToPath(new URL('../src/content/posts', import.meta.url));
+
+const escapeRegExp = (value) =>
+  value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const parseFrontMatter = (source) => {
+  const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  assert.ok(match, 'expected Markdown file to start with YAML front matter');
+  const data = {};
+  for (const line of match[1].split(/\r?\n/)) {
+    if (!line.trim() || line.trimStart().startsWith('#')) continue;
+    const field = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/);
+    assert.ok(field, `unexpected front matter line: ${line}`);
+    let value = field[2].trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    data[field[1]] = value;
+  }
+  return { data, body: source.slice(match[0].length) };
+};
+
+const toSlug = (file) =>
+  file
+    .replace(/\.md$/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+const readPosts = () =>
+  readdirSync(POSTS_DIR)
+    .filter((file) => file.endsWith('.md'))
+    .map((file) => {
+      const source = readFileSync(join(POSTS_DIR, file), 'utf8');
+      const { data, body } = parseFrontMatter(source);
+      return { file, slug: toSlug(file), source, body, data };
+    });
+
+const toDate = (value) =>
+  new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T00:00:00Z` : value);
+
+const isoDate = (date) => date.toISOString().slice(0, 10);
+
+const formatDate = (date) =>
+  new Intl.DateTimeFormat('en-US', {
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: 'UTC',
+  }).format(date);
+
+const assertRenderedMarkdown = (html, markdown) => {
+  const stripped = markdown.replace(/^```[\s\S]*?^```/gm, '');
+
+  for (const level of [2, 3, 4, 5, 6]) {
+    if (new RegExp(`^#{${level}}\\s`, 'm').test(stripped)) {
+      assert.match(
+        html,
+        new RegExp(`<h${level}\\b`, 'i'),
+        `expected rendered <h${level}> for Markdown heading`,
+      );
+    }
+  }
+
+  if (/^[-*]\s/m.test(stripped)) {
+    assert.match(html, /<ul\b/i);
+    assert.match(html, /<li\b/i);
+  }
+
+  if (/^>\s?/m.test(stripped)) {
+    assert.match(html, /<blockquote\b/i);
+  }
+
+  if (/^```/m.test(markdown)) {
+    assert.match(html, /<pre\b[^>]*>[\s\S]*?<code\b/i);
+  }
+
+  for (const [, text] of stripped.matchAll(/`([^`\n]+)`/g)) {
+    assert.ok(
+      html.includes(`<code>${text}</code>`),
+      `expected inline code ${text} to render as <code>`,
+    );
+  }
+
+  for (const [, text, href] of stripped.matchAll(
+    /\[([^\]]+)\]\(([^)]+)\)/g,
+  )) {
+    assert.ok(
+      html.includes(`href="${href}"`),
+      `expected link to ${href} to render`,
+    );
+    assert.ok(
+      html.includes(`>${text}</a>`),
+      `expected link text ${text} to render`,
+    );
+  }
+
+  for (const [, text] of stripped.matchAll(/\*\*([^*]+)\*\*/g)) {
+    assert.ok(
+      html.includes(`<strong>${text}</strong>`),
+      `expected strong emphasis ${text} to render as <strong>`,
+    );
+  }
+
+  const withoutStrong = stripped.replace(/\*\*[^*]+\*\*/g, '');
+  for (const [, text] of withoutStrong.matchAll(/\*([^*\n]+)\*/g)) {
+    assert.ok(
+      html.includes(`<em>${text}</em>`),
+      `expected emphasis ${text} to render as <em>`,
+    );
+  }
 };
 
 test('production build emits the home page', () => {
@@ -114,5 +240,249 @@ test('home page local references carry the base path and resolve', () => {
   assert.ok(
     assetReferences.length > 0,
     'expected at least one base-prefixed asset reference (stylesheet)',
+  );
+});
+
+test('every Post is emitted at its base-prefixed detail route with metadata and rendered Markdown', () => {
+  const posts = readPosts();
+  assert.ok(posts.length > 0, 'expected at least one Post in src/content/posts');
+
+  for (const post of posts) {
+    const route = `posts/${post.slug}/index.html`;
+    assert.ok(
+      existsSync(dist(route)),
+      `expected dist/${route} to be emitted for ${post.file}`,
+    );
+
+    const html = readDist(route);
+    const title = post.data.title;
+    const description = post.data.description;
+    const date = toDate(post.data.pubDate);
+
+    assert.match(
+      tagHtml(html, 'title'),
+      new RegExp(escapeRegExp(title)),
+      `expected <title> to include ${title} on ${route}`,
+    );
+    assert.match(
+      tagHtml(html, 'h1'),
+      new RegExp(escapeRegExp(title)),
+      `expected the page heading to show ${title} on ${route}`,
+    );
+
+    const metaDescription = findTag(html, 'meta', 'name', 'description');
+    assert.ok(metaDescription, `expected a meta description on ${route}`);
+    assert.equal(attrValue(metaDescription, 'content'), description);
+
+    const canonical = findTag(html, 'link', 'rel', 'canonical');
+    assert.ok(canonical, `expected a canonical link on ${route}`);
+    assert.equal(
+      attrValue(canonical, 'href'),
+      `${ORIGIN}${BASE_PATH}/posts/${post.slug}/`,
+    );
+
+    const time = html.match(
+      /<time\b[^>]*\bdatetime="([^"]*)"[^>]*>([\s\S]*?)<\/time>/i,
+    );
+    assert.ok(time, `expected a <time> element on ${route}`);
+    assert.equal(time[1], isoDate(date));
+    assert.equal(time[2].trim(), formatDate(date));
+
+    assertRenderedMarkdown(html, post.body);
+  }
+});
+
+test('a Post demonstrates every standard Markdown construct', () => {
+  const posts = readPosts();
+  const bodies = posts.map((post) => post.body);
+  const withoutFences = bodies
+    .map((body) => body.replace(/^```[\s\S]*?^```/gm, ''))
+    .join('\n');
+
+  assert.ok(
+    bodies.some((body) => /^```/m.test(body)),
+    'expected a fenced code block',
+  );
+  assert.match(withoutFences, /^#{2,3}\s/m, 'expected a heading');
+  assert.match(withoutFences, /^[-*]\s/m, 'expected a list');
+  assert.match(
+    withoutFences,
+    /\[[^\]]+\]\([^)]+\)/,
+    'expected a link',
+  );
+  assert.match(withoutFences, /\*\*[^*]+\*\*/, 'expected strong emphasis');
+  assert.match(
+    withoutFences.replace(/\*\*[^*]+\*\*/g, ''),
+    /\*[^*\n]+\*/,
+    'expected emphasis',
+  );
+  assert.match(withoutFences, /^>\s?/m, 'expected a blockquote');
+  assert.match(withoutFences, /`[^`\n]+`/, 'expected inline code');
+});
+
+test('home page lists every Post newest first with title, formatted date, description, and base-prefixed link', () => {
+  const posts = readPosts().sort((a, b) => {
+    const difference =
+      toDate(b.data.pubDate).valueOf() - toDate(a.data.pubDate).valueOf();
+    return difference || a.slug.localeCompare(b.slug);
+  });
+  assert.ok(posts.length > 0, 'expected at least one Post in src/content/posts');
+
+  const html = readDist('index.html');
+  const main = tagHtml(html, 'main');
+  const entries = [
+    ...main.matchAll(/<article\b[^>]*>[\s\S]*?<\/article>/gi),
+  ].map((match) => match[0]);
+  assert.equal(
+    entries.length,
+    posts.length,
+    'expected one home listing entry per Post',
+  );
+
+  posts.forEach((post, index) => {
+    const entry = entries[index];
+    const href = `${BASE_PATH}/posts/${post.slug}/`;
+    const date = toDate(post.data.pubDate);
+
+    assert.ok(
+      attrs(entry, 'a').some((tag) => attrValue(tag, 'href') === href),
+      `expected listing entry ${index + 1} to link to ${href}`,
+    );
+    assert.ok(
+      entry.includes(post.data.title),
+      `expected listing entry ${index + 1} to show the title ${post.data.title}`,
+    );
+    assert.ok(
+      entry.includes(post.data.description),
+      `expected listing entry ${index + 1} to show the description`,
+    );
+
+    const time = entry.match(
+      /<time\b[^>]*\bdatetime="([^"]*)"[^>]*>([\s\S]*?)<\/time>/i,
+    );
+    assert.ok(time, `expected a <time> element in listing entry ${index + 1}`);
+    assert.equal(time[1], isoDate(date));
+    assert.equal(time[2].trim(), formatDate(date));
+  });
+});
+
+// This test runs a production build with a temporary fixture, so it must stay
+// after the tests that inspect the repository's own build output.
+test('a Post slug comes from its filename, not front matter', () => {
+  const stamp = `${process.pid}-${Date.now()}`;
+  const file = `tmp-${stamp}-filename-slug.md`;
+  const path = join(POSTS_DIR, file);
+  const overrideSlug = `overridden-${stamp}`;
+
+  try {
+    writeFileSync(
+      path,
+      [
+        '---',
+        'title: "Filename slug fixture"',
+        'description: "Fixture attempting to override its slug."',
+        'pubDate: 2026-01-02',
+        `slug: ${overrideSlug}`,
+        '---',
+        '',
+        'Body.',
+        '',
+      ].join('\n'),
+    );
+
+    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const result = spawnSync(npm, ['run', 'build'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+      timeout: 180_000,
+    });
+
+    const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.replace(
+      /\u001b\[[0-9;]*m/g,
+      '',
+    );
+    assert.equal(
+      result.status,
+      0,
+      `expected the production build to succeed for a valid fixture:\n${output}`,
+    );
+    assert.ok(
+      existsSync(dist(`posts/${toSlug(file)}/index.html`)),
+      `expected the Post to be emitted from its filename slug ${toSlug(file)}`,
+    );
+    assert.equal(
+      existsSync(dist(`posts/${overrideSlug}/index.html`)),
+      false,
+      'expected a front matter slug to be ignored',
+    );
+  } finally {
+    rmSync(path, { force: true });
+  }
+
+  assert.equal(
+    existsSync(path),
+    false,
+    `expected temporary fixture ${file} to be cleaned up`,
+  );
+});
+
+// This test runs a build that is expected to fail and temporarily adds a
+// fixture to src/content/posts, so it must remain the last test in the file.
+test('invalid or missing front matter fails the production build with a clear validation error', () => {
+  const file = `tmp-${process.pid}-${Date.now()}-invalid-front-matter.md`;
+  const path = join(POSTS_DIR, file);
+
+  try {
+    writeFileSync(
+      path,
+      [
+        '---',
+        'description: "Fixture with missing and malformed required fields."',
+        'pubDate: not-a-date',
+        '---',
+        '',
+        'Body.',
+        '',
+      ].join('\n'),
+    );
+
+    const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+    const result = spawnSync(npm, ['run', 'build'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+      timeout: 180_000,
+    });
+
+    assert.notEqual(
+      result.status,
+      0,
+      'expected the production build to fail for invalid front matter',
+    );
+
+    const output = `${result.stdout ?? ''}\n${result.stderr ?? ''}`.replace(
+      /\u001b\[[0-9;]*m/g,
+      '',
+    );
+
+    assert.ok(
+      output.includes(toSlug(file)),
+      `expected the build error to name ${file}`,
+    );
+    for (const field of ['title', 'pubDate']) {
+      assert.ok(
+        new RegExp(`\\b${field}\\b`).test(output),
+        `expected the build error to mention ${field}`,
+      );
+    }
+  } finally {
+    rmSync(path, { force: true });
+  }
+
+  assert.equal(
+    existsSync(path),
+    false,
+    `expected temporary fixture ${file} to be cleaned up`,
   );
 });
