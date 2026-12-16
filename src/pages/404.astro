@@ -1,0 +1,24 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import { url } from '../config';
+---
+
+<BaseLayout
+  title="Page not found"
+  description="The page you were looking for does not exist."
+  canonical={null}
+  noindex
+>
+  <article class="page">
+    <header class="page-header">
+      <h1>Page not found</h1>
+    </header>
+    <div class="prose">
+      <p>
+        The page you were looking for is not here. It may have moved, or the
+        address may be mistyped.
+      </p>
+      <p><a href={url('/')}>Back to the home page</a></p>
+    </div>
+  </article>
+</BaseLayout>

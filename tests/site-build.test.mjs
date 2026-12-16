@@ -38,6 +38,13 @@ const attrValue = (tag, name) => {
 const findTag = (html, name, attr, value) =>
   attrs(html, name).find((tag) => attrValue(tag, attr) === value);
 
+const ogTag = (html, property) => findTag(html, 'meta', 'property', property);
+
+const documentTitle = (html) =>
+  tagHtml(html, 'title')
+    .replace(/<\/?title\b[^>]*>/gi, '')
+    .trim();
+
 const tagHtml = (html, name) => {
   const match = html.match(
     new RegExp(`<${name}\\b[^>]*>([\\s\\S]*?)<\\/${name}>`, 'i'),
@@ -271,6 +278,32 @@ const emittedHtmlFiles = (directory = '', files = []) => {
 
   return files;
 };
+
+// Expected SEO metadata for every content-driven route, derived from the
+// repository content and the documented URL rules rather than from src/.
+const seoRoutes = () => [
+  {
+    route: 'index.html',
+    title: SITE_TITLE,
+    description: null,
+    url: `${ORIGIN}${BASE_PATH}/`,
+    type: 'website',
+  },
+  ...readPublishedPosts().map((post) => ({
+    route: `posts/${post.slug}/index.html`,
+    title: `${post.data.title} | ${SITE_TITLE}`,
+    description: post.data.description,
+    url: absolutePostHref(post.slug),
+    type: 'article',
+  })),
+  ...readPages().map((page) => ({
+    route: `${page.slug}/index.html`,
+    title: `${page.data.title} | ${SITE_TITLE}`,
+    description: page.data.description ?? null,
+    url: `${ORIGIN}${BASE_PATH}/${page.slug}/`,
+    type: 'website',
+  })),
+];
 
 const stripFencedCode = (markdown) =>
   markdown.replace(/^```[\s\S]*?^```/gm, '');
@@ -892,6 +925,179 @@ test('the header links to the About Page from the home page, Post pages, and Pag
       `expected the header on ${route} to link to the About Page at ${href}`,
     );
     assert.match(aboutLink[1], /About/i, `expected the link text on ${route}`);
+  }
+});
+
+test('home, Post, and Page pages carry distinct titles, canonical URLs, and Open Graph metadata with absolute base-prefixed URLs', () => {
+  const routes = seoRoutes();
+  assert.ok(routes.length > 1, 'expected home, Post, and Page routes');
+  const titles = new Set();
+
+  for (const { route, title, description, url: expectedUrl, type } of routes) {
+    const html = readDist(route);
+    const pageTitle = documentTitle(html);
+
+    assert.equal(
+      pageTitle,
+      title,
+      `expected <title> on ${route} to be the page title plus the site title`,
+    );
+    titles.add(pageTitle);
+
+    const metaDescription = findTag(html, 'meta', 'name', 'description');
+    assert.ok(metaDescription, `expected a meta description on ${route}`);
+    const descriptionValue = attrValue(metaDescription, 'content');
+    assert.ok(
+      descriptionValue?.trim().length > 0,
+      `expected a non-empty meta description on ${route}`,
+    );
+    if (description) {
+      assert.equal(
+        descriptionValue,
+        description,
+        `expected the front matter description on ${route}`,
+      );
+    }
+
+    const canonical = findTag(html, 'link', 'rel', 'canonical');
+    assert.ok(canonical, `expected a canonical link on ${route}`);
+    assert.equal(
+      attrValue(canonical, 'href'),
+      expectedUrl,
+      `expected an absolute canonical URL on ${route}`,
+    );
+
+    const ogTitle = ogTag(html, 'og:title');
+    const ogDescription = ogTag(html, 'og:description');
+    const ogType = ogTag(html, 'og:type');
+    const ogUrl = ogTag(html, 'og:url');
+    const ogSiteName = ogTag(html, 'og:site_name');
+
+    assert.ok(ogTitle, `expected og:title on ${route}`);
+    assert.ok(ogDescription, `expected og:description on ${route}`);
+    assert.ok(ogType, `expected og:type on ${route}`);
+    assert.ok(ogUrl, `expected og:url on ${route}`);
+    assert.ok(ogSiteName, `expected og:site_name on ${route}`);
+
+    assert.equal(attrValue(ogTitle, 'content'), pageTitle);
+    assert.equal(attrValue(ogDescription, 'content'), descriptionValue);
+    assert.equal(attrValue(ogType, 'content'), type);
+    assert.equal(attrValue(ogUrl, 'content'), expectedUrl);
+    assert.equal(attrValue(ogSiteName, 'content'), SITE_TITLE);
+
+    assert.ok(
+      expectedUrl.startsWith(`${ORIGIN}${BASE_PATH}/`),
+      `expected the canonical/og:url on ${route} to be an absolute base-prefixed URL`,
+    );
+  }
+
+  assert.equal(
+    titles.size,
+    routes.length,
+    'expected every route to have a distinct title',
+  );
+});
+
+test('a minimal SVG favicon is emitted as a static asset and linked from every page', () => {
+  assert.ok(existsSync(dist('favicon.svg')), 'expected dist/favicon.svg');
+  assert.match(
+    readDist('favicon.svg').trim(),
+    /^<svg\b/,
+    'expected the favicon to be an SVG document',
+  );
+
+  const href = `${BASE_PATH}/favicon.svg`;
+  assert.ok(
+    resolveInternalReference(href),
+    `expected ${href} to resolve to the emitted favicon`,
+  );
+
+  const routes = emittedHtmlFiles();
+  assert.ok(routes.length > 0, 'expected at least one emitted HTML page');
+
+  for (const route of routes) {
+    const icon = findTag(readDist(route), 'link', 'rel', 'icon');
+    assert.ok(icon, `expected a favicon link on ${route}`);
+    assert.equal(attrValue(icon, 'type'), 'image/svg+xml');
+    assert.equal(
+      attrValue(icon, 'href'),
+      href,
+      `expected the favicon href on ${route} to carry the base path`,
+    );
+  }
+});
+
+test('the 404 page uses the shared layout, explains the miss, and links home under the base path', () => {
+  const route = '404.html';
+  assert.ok(existsSync(dist(route)), 'expected dist/404.html');
+
+  const homeHref = `${BASE_PATH}/`;
+  assert.ok(
+    resolveInternalReference(homeHref),
+    `expected the 404 home link ${homeHref} to resolve to the emitted home page`,
+  );
+
+  const html = readDist(route);
+  assert.match(html, /<html\b[^>]*\slang="en"/i);
+  assert.match(tagHtml(html, 'title'), /not found/i);
+  assert.match(tagHtml(html, 'h1'), /not found/i);
+
+  const description = findTag(html, 'meta', 'name', 'description');
+  assert.ok(description, 'expected a meta description on the 404 page');
+  assert.ok(attrValue(description, 'content')?.trim().length > 0);
+
+  const robots = findTag(html, 'meta', 'name', 'robots');
+  assert.ok(robots, 'expected the 404 page to declare indexing rules');
+  assert.equal(attrValue(robots, 'content'), 'noindex');
+
+  // Shared layout: skip link, header, main landmark, footer, RSS autodiscovery.
+  assert.ok(
+    attrs(html, 'a').some((tag) => attrValue(tag, 'href') === '#main'),
+    'expected the shared skip link on the 404 page',
+  );
+  assert.ok(
+    attrs(tagHtml(html, 'main'), 'main').some(
+      (tag) => attrValue(tag, 'id') === 'main',
+    ),
+    'expected <main id="main"> on the 404 page',
+  );
+  assert.ok(
+    attrs(tagHtml(html, 'header'), 'a').some(
+      (tag) => attrValue(tag, 'href') === homeHref,
+    ),
+    'expected the shared header home link on the 404 page',
+  );
+  assert.ok(
+    attrs(tagHtml(html, 'footer'), 'a').some(
+      (tag) => attrValue(tag, 'href') === GITHUB_URL,
+    ),
+    'expected the shared footer on the 404 page',
+  );
+  assert.ok(
+    findTag(html, 'link', 'rel', 'alternate'),
+    'expected the shared RSS autodiscovery link on the 404 page',
+  );
+
+  const main = tagHtml(html, 'main');
+  assert.match(
+    main.replace(/<[^>]+>/g, ' '),
+    /not found|not here|could not find|couldn't find|does not exist/i,
+    'expected the 404 page to show a not-found message',
+  );
+  assert.ok(
+    attrs(main, 'a').some((tag) => attrValue(tag, 'href') === homeHref),
+    `expected the 404 page to link back home at ${homeHref}`,
+  );
+
+  assertLocalReferencesResolve(html, 'the 404 page');
+});
+
+test('local links and asset references in every emitted page resolve under the base path', () => {
+  const routes = emittedHtmlFiles();
+  assert.ok(routes.length > 0, 'expected at least one emitted HTML page');
+
+  for (const route of routes) {
+    assertLocalReferencesResolve(readDist(route), route);
   }
 });
 

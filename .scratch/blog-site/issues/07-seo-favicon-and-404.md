@@ -4,10 +4,18 @@
 
 **Blocked by:** 03 (Standalone Pages and the About page), 06 (RSS feed with full content and autodiscovery).
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Home, Post, and Page pages each have a distinct sensible title, meta description, and absolute canonical URL built from configured origin and base path.
-- [ ] Each page includes Open Graph `title`, `description`, `type`, `url`, and `site_name` tags with base-prefixed absolute URLs and correct page type (article for Posts, website otherwise).
-- [ ] A minimal SVG favicon is served as a static asset and linked from every page.
-- [ ] A static 404 page uses the shared layout, display a not-found message, and links back to the base-prefixed home page.
-- [ ] Build-output tests assert SEO/Open Graph metadata, favicon reference, 404 output with working home link, and that local links and asset references across emitted pages resolve under the base path.
+- [x] Home, Post, and Page pages each have a distinct sensible title, meta description, and absolute canonical URL built from configured origin and base path.
+- [x] Each page includes Open Graph `title`, `description`, `type`, `url`, and `site_name` tags with base-prefixed absolute URLs and correct page type (article for Posts, website otherwise).
+- [x] A minimal SVG favicon is served as a static asset and linked from every page.
+- [x] A static 404 page uses the shared layout, display a not-found message, and links back to the base-prefixed home page.
+- [x] Build-output tests assert SEO/Open Graph metadata, favicon reference, 404 output with working home link, and that local links and asset references across emitted pages resolve under the base path.
+
+## Comments
+
+- Extended the shared `BaseLayout` with Open Graph `title`, `description`, `type`, `url`, and `site_name` tags. All values flow through the central `url()` helper, so canonical and Open Graph URLs are absolute and base-prefixed. Posts pass `type="article"`; home and Pages default to `website`.
+- Added `public/favicon.svg` (minimal dark rounded tile with an off-white monogram and warm accent) and a `<link rel="icon" type="image/svg+xml">` in the shared layout, so every emitted page references the base-prefixed static asset.
+- Added a static `src/pages/404.astro` using the shared layout with a not-found heading/message, a base-prefixed home link, `noindex`, and no canonical/`og:url` because a static 404 has no canonical address.
+- Build-output tests now cover distinct titles/descriptions/canonical URLs and Open Graph metadata on home, Post, and Page routes (derived from content files), favicon emission and references on every page, 404 layout/message/home-link/`noindex`, and local link/asset resolution across every emitted page (including the new 404).
+- Verified with `npm run check` and the full `npm test` suite (27 tests).

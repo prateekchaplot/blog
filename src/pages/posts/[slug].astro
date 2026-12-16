@@ -25,7 +25,7 @@ const { Content } = await render(entry);
 const { title, description, pubDate } = entry.data;
 ---
 
-<BaseLayout title={title} description={description}>
+<BaseLayout title={title} description={description} type="article">
   <article class="post">
     <header class="post-header">
       <h1>{title}</h1>

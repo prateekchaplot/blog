@@ -6,11 +6,24 @@ import { getAboutPage, pagePath } from '../lib/pages';
 interface Props {
   title?: string;
   description?: string;
+  /** Open Graph type: Posts are articles, everything else is a website. */
+  type?: 'website' | 'article';
+  /**
+   * Absolute canonical URL. Defaults to the current route. Pass `null` for
+   * pages without a real address, such as the static 404 page.
+   */
+  canonical?: string | null;
+  noindex?: boolean;
 }
 
-const { title, description = site.tagline } = Astro.props;
+const {
+  title,
+  description = site.tagline,
+  type = 'website',
+  canonical = url(Astro.url.pathname, { absolute: true }),
+  noindex = false,
+} = Astro.props;
 const pageTitle = title ? `${title} | ${site.title}` : site.title;
-const canonical = url(Astro.url.pathname, { absolute: true });
 const aboutPage = await getAboutPage();
 ---
 
@@ -22,7 +35,14 @@ const aboutPage = await getAboutPage();
     <meta name="color-scheme" content="light dark" />
     <title>{pageTitle}</title>
     <meta name="description" content={description} />
-    <link rel="canonical" href={canonical} />
+    {canonical && <link rel="canonical" href={canonical} />}
+    {noindex && <meta name="robots" content="noindex" />}
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:type" content={type} />
+    {canonical && <meta property="og:url" content={canonical} />}
+    <meta property="og:site_name" content={site.title} />
+    <link rel="icon" type="image/svg+xml" href={url('/favicon.svg')} />
     <link
       rel="alternate"
       type="application/rss+xml"
