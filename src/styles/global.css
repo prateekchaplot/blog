@@ -52,14 +52,14 @@
   --astro-code-background: var(--color-surface);
   --astro-code-foreground: #33302b;
   --astro-code-token-comment: #6f6a61;
-  --astro-code-token-keyword: #8f4a1f;
+  --astro-code-token-keyword: var(--color-accent);
   --astro-code-token-string: #7c3f1a;
-  --astro-code-token-string-expression: #7c3f1a;
+  --astro-code-token-string-expression: var(--astro-code-token-string);
   --astro-code-token-constant: #6a5128;
   --astro-code-token-function: #3f3a34;
   --astro-code-token-parameter: #4f4a43;
   --astro-code-token-punctuation: #5f5b54;
-  --astro-code-token-link: #8f4a1f;
+  --astro-code-token-link: var(--color-accent);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -73,14 +73,11 @@
 
     --astro-code-foreground: #e2ded7;
     --astro-code-token-comment: #918b81;
-    --astro-code-token-keyword: #e0a97a;
     --astro-code-token-string: #cbb27c;
-    --astro-code-token-string-expression: #cbb27c;
     --astro-code-token-constant: #d7c9b4;
     --astro-code-token-function: #c9bda9;
     --astro-code-token-parameter: #b9ae9f;
     --astro-code-token-punctuation: #a89e90;
-    --astro-code-token-link: #e0a97a;
   }
 }
 
@@ -139,11 +136,6 @@ a:hover {
   border-radius: 2px;
 }
 
-/* The skip link moves focus into <main>; an outline there adds no meaning. */
-#main:focus-visible {
-  outline: none;
-}
-
 /* Shell */
 
 .skip-link {
@@ -186,7 +178,6 @@ a:hover {
 
 .site-nav a {
   color: var(--color-muted);
-  text-decoration: none;
 }
 
 .site-nav a:hover {
@@ -236,12 +227,8 @@ h4 {
   font-weight: 650;
 }
 
-.page-intro h1 {
-  margin: 0;
-}
-
 .site-tagline {
-  margin: var(--space-2xs) 0 0;
+  margin: 0;
   color: var(--color-muted);
   font-size: 1.05rem;
   text-wrap: pretty;
@@ -318,14 +305,6 @@ h4 {
   font-size: 1.4rem;
 }
 
-.prose h3 {
-  font-size: 1.15rem;
-}
-
-.prose h4 {
-  font-size: 1.02rem;
-}
-
 .prose :is(p, ul, ol, blockquote, pre, figure) {
   margin: var(--space-s) 0;
 }
@@ -368,9 +347,7 @@ h4 {
   border-top: 1px solid var(--color-border);
 }
 
-.prose code,
-.prose kbd,
-.prose samp {
+.prose code {
   font-family: var(--font-mono);
   font-size: 0.9em;
 }
@@ -421,10 +398,6 @@ h4 {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-
   *,
   *::before,
   *::after {
@@ -468,7 +441,7 @@ h4 {
 
   /* Let wide code use the full column width on phones. */
   .prose pre {
-    margin-inline: calc(-1 * var(--space-s));
+    margin-inline: calc(-1 * var(--gutter));
     padding-inline: var(--space-s);
     border-inline: 0;
     border-radius: 0;
