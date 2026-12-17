@@ -1,0 +1,66 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege for the whole workflow: read the repository, publish the
+# Pages artifact, and mint the OIDC token that deploy-pages verifies.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Serialize deployments. Never cancel a deployment that is already running;
+# later pushes queue behind it instead of racing it.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          # .nvmrc pins the Node LTS version used locally and in CI.
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # npm test builds the site and runs the build-output test suite. A
+      # failing build or test stops the job here, so nothing is uploaded or
+      # deployed and the previous deployment stays live.
+      - name: Build and test
+        run: npm test
+
+      # The test suite intentionally ends with builds that are expected to
+      # fail, which can leave dist/ incomplete. Produce a clean production
+      # build for the Pages artifact.
+      - name: Build production site
+        run: npm run build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      # deploy-pages requires the repository Pages source to be set to
+      # "GitHub Actions" once, manually. This workflow does not enable Pages.
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
