@@ -18,4 +18,5 @@
 - Node is pinned via `.nvmrc` (`22.14.0`) using `actions/setup-node@v7` with npm caching. The workflow deliberately omits `actions/configure-pages`, so it cannot attempt to enable Pages; deployment fails until the repository Pages source is set to GitHub Actions.
 - Rewrote `README.md` with prerequisites, local commands (including the `/blog/` dev/preview URLs), Post and Page authoring rules (front matter, slug derivation, Draft behavior, ordering, reserved Page slugs, required About Page), configuration, deployment behavior, the one-time Pages source setup, and custom-domain/base-path switching.
 - Verified with `npm run check` (0 errors), `npm test` (27 passing), and `npm run build` (complete output under `/blog`: home, Post, About, RSS, 404, favicon, stylesheet).
+- Review fixes: scoped `pages: write` and `id-token: write` to the deploy job so the build job only has `contents: read`; corrected README wording about supported relative links, nested Post directories (not supported), stale fixture output after `npm test`, and which links the URL helper generates.
 

@@ -12,7 +12,7 @@ feed with full post content.
 
 - **Node.js 22.14.0** (the LTS version pinned in [`.nvmrc`](.nvmrc)). With
   [nvm](https://github.com/nvm-sh/nvm), run `nvm use` in the repository root.
-- **npm 9.6.5 or newer**, which ships with Node 22.
+- **npm 9.6.5 or newer** (Node 22.14.0 bundles npm 10).
 - Git.
 
 ## Local development
@@ -35,6 +35,10 @@ The `/blog` prefix in the local URLs is the configured base path; both servers
 honor it. `npm run dev` also shows Draft Posts so you can preview work in
 progress. The production build (and `npm run preview`, which serves it) leaves
 Drafts out entirely.
+
+`npm test` finishes with the output of its last fixture-based build, so run
+`npm run build` after it before `npm run preview` if you want to inspect a
+clean production build.
 
 ## Authoring a Post
 
@@ -64,9 +68,9 @@ The body is standard Markdown.
 **Slug and URL.** The Slug comes from the filename, never from front matter
 (a `slug` field is ignored). The filename is lowercased and runs of
 non-alphanumeric characters become single hyphens, so `A New Post.md` becomes
-`a-new-post`. Subdirectories under `src/content/posts/` become part of the
-Slug. Use lowercase kebab-case filenames for predictable URLs. A Post is
-published at:
+`a-new-post`. Posts live directly in `src/content/posts/`; subdirectories are
+not supported. Use lowercase kebab-case filenames for predictable URLs. A Post
+is published at:
 
 ```text
 /blog/posts/<slug>/
@@ -85,10 +89,11 @@ inline code, blockquotes, images, and fenced code blocks. Fenced code blocks
 are syntax-highlighted at build time, with light and dark token colors chosen
 by the reader's system preference.
 
-**Links and assets.** A root-relative internal link must include the base path,
-for example `[About](/blog/about/)` or `![Logo](/blog/favicon.svg)`. Relative
-links such as `[About](../about/)` work too. Files in `public/` are served
-under the base path.
+**Links and assets.** Internal links and assets must be root-relative and
+include the base path, for example `[About](/blog/about/)` or
+`![Logo](/blog/favicon.svg)`. Relative links are not rewritten, and the build
+tests reject internal references that do not start with the configured base
+path. Files in `public/` are served under the base path.
 
 ## Authoring a Page
 
@@ -152,10 +157,12 @@ export const site: SiteConfig = {
 };
 ```
 
-Every internal link, asset path, canonical URL, Open Graph URL, feed link, and
-the favicon reference is derived from `origin` and `basePath` through a single
-URL helper. The title, tagline, author, and footer GitHub link come from the
-same file, so rebranding does not require touching templates.
+Every template-generated internal link and asset path, canonical URL, Open
+Graph URL, feed link, and the favicon reference is derived from `origin` and
+`basePath` through a single URL helper. Links you write in Markdown are not
+rewritten; include the base path yourself (see the authoring sections). The
+title, tagline, author, and footer GitHub link come from the same file, so
+rebranding does not require touching templates.
 
 ## Deployment
 
@@ -169,8 +176,9 @@ Deployment is automated by [`.github/workflows/deploy.yml`](.github/workflows/de
   `deploy-pages`.
 - **Failure behavior:** if the build or any test fails, the job stops before
   uploading, so the previously deployed site stays live.
-- **Least privilege:** the workflow has `contents: read`, `pages: write`, and
-  `id-token: write`, and nothing else.
+- **Least privilege:** the build job can read repository contents; only the
+  deploy job can write Pages and mint the OIDC token (`pages: write`,
+  `id-token: write`). Nothing else is granted.
 - **Concurrency:** a `pages` concurrency group serializes runs and never
   cancels a deployment that is already in progress, so overlapping pushes queue
   instead of racing.
@@ -228,5 +236,6 @@ new origin and base path automatically.
 against the emitted output in `dist/`. The suite covers routing, Markdown
 rendering, Draft visibility, Post ordering, the RSS feed, SEO/Open Graph
 metadata, the favicon, the 404 page, base-path correctness, and build-time code
-highlighting. Tests use temporary content fixtures where needed and clean them
-up afterward.
+highlighting. Tests create temporary content fixtures where needed and remove
+the source files afterward. The fixture builds themselves can leave output in
+`dist/`, so run `npm run build` for a clean production build.
