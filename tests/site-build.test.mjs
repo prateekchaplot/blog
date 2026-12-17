@@ -30,9 +30,40 @@ const readDist = (path) => readFileSync(dist(path), 'utf8');
 const attrs = (html, name) =>
   [...html.matchAll(new RegExp(`<${name}\\b[^>]*>`, 'gi'))].map((m) => m[0]);
 
+const NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: '\u00a0',
+};
+
+const decodeHtmlEntities = (text) =>
+  text.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, entity) => {
+    if (entity.startsWith('#')) {
+      const code =
+        entity[1].toLowerCase() === 'x'
+          ? parseInt(entity.slice(2), 16)
+          : parseInt(entity.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : match;
+    }
+    return NAMED_ENTITIES[entity.toLowerCase()] ?? match;
+  });
+
+// Markdown rendering applies smart typography, so rendered text can contain
+// curly quotes, ellipses, and dashes where the Markdown source uses ASCII.
+const normalizeTypography = (text) =>
+  text
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\u2026/g, '...')
+    .replace(/\u2013/g, '--')
+    .replace(/\u2014/g, '---');
+
 const attrValue = (tag, name) => {
   const match = tag.match(new RegExp(`\\s${name}\\s*=\\s*"([^"]*)"`, 'i'));
-  return match?.[1];
+  return match ? decodeHtmlEntities(match[1]) : undefined;
 };
 
 const findTag = (html, name, attr, value) =>
@@ -49,8 +80,7 @@ const tagHtml = (html, name) => {
 const ogTag = (html, property) => findTag(html, 'meta', 'property', property);
 
 const textOf = (markup) =>
-  markup
-    .replace(/<[^>]+>/g, ' ')
+  decodeHtmlEntities(markup.replace(/<[^>]+>/g, ' '))
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -498,6 +528,7 @@ const waitForDevServer = async (url, child) => {
 
 const assertRenderedMarkdown = (html, markdown, options = {}) => {
   const stripped = stripFencedCode(markdown);
+  const decodedHtml = normalizeTypography(decodeHtmlEntities(html));
   const linkHref = options.linkHref ?? ((href) => href);
 
   for (const level of [2, 3, 4, 5, 6]) {
@@ -525,7 +556,7 @@ const assertRenderedMarkdown = (html, markdown, options = {}) => {
 
   for (const [, text] of stripped.matchAll(/`([^`\n]+)`/g)) {
     assert.ok(
-      html.includes(`<code>${text}</code>`),
+      decodedHtml.includes(`<code>${text}</code>`),
       `expected inline code ${text} to render as <code>`,
     );
   }
@@ -535,18 +566,18 @@ const assertRenderedMarkdown = (html, markdown, options = {}) => {
   )) {
     const expectedHref = linkHref(href);
     assert.ok(
-      html.includes(`href="${expectedHref}"`),
+      decodedHtml.includes(`href="${expectedHref}"`),
       `expected link to ${expectedHref} to render`,
     );
     assert.ok(
-      html.includes(`>${text}</a>`),
+      decodedHtml.includes(`>${text}</a>`),
       `expected link text ${text} to render`,
     );
   }
 
   for (const [, text] of stripped.matchAll(/\*\*([^*]+)\*\*/g)) {
     assert.ok(
-      html.includes(`<strong>${text}</strong>`),
+      decodedHtml.includes(`<strong>${text}</strong>`),
       `expected strong emphasis ${text} to render as <strong>`,
     );
   }
@@ -554,7 +585,7 @@ const assertRenderedMarkdown = (html, markdown, options = {}) => {
   const withoutStrong = stripStrongEmphasis(stripped);
   for (const [, text] of withoutStrong.matchAll(/\*([^*\n]+)\*/g)) {
     assert.ok(
-      html.includes(`<em>${text}</em>`),
+      decodedHtml.includes(`<em>${text}</em>`),
       `expected emphasis ${text} to render as <em>`,
     );
   }
@@ -637,12 +668,12 @@ test('every Published Post is emitted at its base-prefixed detail route with met
     const date = toDate(post.data.pubDate);
 
     assert.match(
-      tagHtml(html, 'title'),
+      documentTitle(html),
       new RegExp(escapeRegExp(title)),
       `expected <title> to include ${title} on ${route}`,
     );
     assert.match(
-      tagHtml(html, 'h1'),
+      textOf(tagHtml(html, 'h1')),
       new RegExp(escapeRegExp(title)),
       `expected the page heading to show ${title} on ${route}`,
     );
@@ -719,12 +750,13 @@ test('home page lists every Published Post newest first with title, formatted da
       attrs(entry, 'a').some((tag) => attrValue(tag, 'href') === href),
       `expected listing entry ${index + 1} to link to ${href}`,
     );
+    const entryText = textOf(entry);
     assert.ok(
-      entry.includes(post.data.title),
+      entryText.includes(post.data.title),
       `expected listing entry ${index + 1} to show the title ${post.data.title}`,
     );
     assert.ok(
-      entry.includes(post.data.description),
+      entryText.includes(post.data.description),
       `expected listing entry ${index + 1} to show the description`,
     );
 
@@ -876,12 +908,12 @@ test('every Page is emitted at its base-prefixed root route with title and rende
     const title = page.data.title;
 
     assert.match(
-      tagHtml(html, 'title'),
+      documentTitle(html),
       new RegExp(escapeRegExp(title)),
       `expected <title> to include ${title} on ${route}`,
     );
     assert.match(
-      tagHtml(html, 'h1'),
+      textOf(tagHtml(html, 'h1')),
       new RegExp(escapeRegExp(title)),
       `expected the page heading to show ${title} on ${route}`,
     );
