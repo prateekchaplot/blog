@@ -2,6 +2,7 @@
 title: Hello, world
 description: A placeholder post showing how Markdown renders on this site.
 pubDate: 2026-12-01
+draft: true
 ---
 
 ## A heading
